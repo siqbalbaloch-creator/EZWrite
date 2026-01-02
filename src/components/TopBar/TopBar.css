@@ -1,0 +1,341 @@
+/* TopBar.css - Complete Styling */
+
+/* ====================================
+   TOPBAR CONTAINER
+   ==================================== */
+.topbar-container {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  background: white;
+  border-bottom: 1px solid #e5e7eb;
+  height: 48px;
+  z-index: 1000;
+}
+
+.app.dark .topbar-container {
+  background: #1e293b;
+  border-bottom-color: #334155;
+}
+
+/* ====================================
+   TOPBAR SECTIONS
+   ==================================== */
+.topbar-left,
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ====================================
+   BUTTONS
+   ==================================== */
+.topbar-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  color: #475569;
+  font-size: 14px;
+  transition: all 150ms ease;
+}
+
+.app.dark .topbar-btn {
+  color: #cbd5e1;
+}
+
+.topbar-btn:hover {
+  background: #f1f5f9;
+  color: #1e293b;
+}
+
+.app.dark .topbar-btn:hover {
+  background: #334155;
+  color: #f1f5f9;
+}
+
+.topbar-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.topbar-btn-labeled {
+  font-weight: 500;
+}
+
+.btn-label {
+  font-size: 13px;
+}
+
+/* ====================================
+   SAVE DROPDOWN
+   ==================================== */
+.topbar-save-dropdown {
+  position: relative;
+}
+
+.topbar-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 180px;
+  background: white;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+  padding: 4px;
+  z-index: 1000;
+}
+
+.app.dark .topbar-dropdown-menu {
+  background: #1e293b;
+  border-color: #334155;
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.3);
+}
+
+.topbar-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  color: #475569;
+  font-size: 14px;
+  text-align: left;
+  transition: background 150ms ease;
+}
+
+.app.dark .topbar-dropdown-item {
+  color: #cbd5e1;
+}
+
+.topbar-dropdown-item:hover {
+  background: #f1f5f9;
+}
+
+.app.dark .topbar-dropdown-item:hover {
+  background: #334155;
+}
+
+/* ====================================
+   DOCUMENT INFO
+   ==================================== */
+.topbar-document-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 16px;
+}
+
+.topbar-document-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: #1e293b;
+}
+
+.app.dark .topbar-document-name {
+  color: #f1f5f9;
+}
+
+.topbar-unsaved-indicator {
+  font-size: 12px;
+  color: #ef4444;
+}
+
+/* ====================================
+   SPINNER
+   ==================================== */
+.spinner-small {
+  width: 16px;
+  height: 16px;
+  border: 2px solid #e5e7eb;
+  border-top-color: #3b82f6;
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ====================================
+   SETTINGS MODAL
+   ==================================== */
+.topbar-modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+  animation: fadeIn 150ms ease;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.topbar-modal {
+  background: white;
+  border-radius: 12px;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
+  width: 90%;
+  max-width: 500px;
+  max-height: 80vh;
+  overflow: hidden;
+  animation: slideUp 200ms ease;
+}
+
+.app.dark .topbar-modal {
+  background: #1e293b;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.4);
+}
+
+@keyframes slideUp {
+  from {
+    transform: translateY(20px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.topbar-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.app.dark .topbar-modal-header {
+  border-bottom-color: #334155;
+}
+
+.topbar-modal-header h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.app.dark .topbar-modal-header h3 {
+  color: #f1f5f9;
+}
+
+.topbar-modal-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  color: #64748b;
+  transition: all 150ms ease;
+}
+
+.topbar-modal-close:hover {
+  background: #f1f5f9;
+  color: #1e293b;
+}
+
+.app.dark .topbar-modal-close:hover {
+  background: #334155;
+  color: #f1f5f9;
+}
+
+.topbar-modal-content {
+  padding: 20px;
+  max-height: calc(80vh - 80px);
+  overflow-y: auto;
+}
+
+/* ====================================
+   SETTINGS SECTIONS
+   ==================================== */
+.topbar-settings-section {
+  margin-bottom: 24px;
+}
+
+.topbar-settings-section h4 {
+  margin: 0 0 12px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.app.dark .topbar-settings-section h4 {
+  color: #94a3b8;
+}
+
+.topbar-settings-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 16px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  cursor: pointer;
+  color: #1e293b;
+  font-size: 14px;
+  font-weight: 500;
+  transition: all 150ms ease;
+}
+
+.app.dark .topbar-settings-btn {
+  background: #0f172a;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+
+.topbar-settings-btn:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.app.dark .topbar-settings-btn:hover {
+  background: #1e293b;
+  border-color: #475569;
+}
+
+/* ====================================
+   PRESENTATION BUTTON
+   ==================================== */
+.topbar-btn-presentation {
+  position: relative;
+}
+
+.topbar-btn-presentation .spinner-small {
+  border-color: #cbd5e1;
+  border-top-color: #3b82f6;
+}

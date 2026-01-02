@@ -1,0 +1,267 @@
+/* Smart AI Sidebar - Clean White Design */
+.smart-ai-sidebar {
+  position: fixed;
+  right: 0;
+  top: 84px;
+  bottom: 0;
+  width: 280px;
+  background: white;
+  border-left: 1px solid #e5e7eb;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  box-shadow: -2px 0 8px rgba(0, 0, 0, 0.05);
+  z-index: 100;
+}
+
+/* Header */
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.sparkle-icon {
+  color: #3b82f6;
+  animation: sparkle 2s ease-in-out infinite;
+}
+
+@keyframes sparkle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+.sidebar-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+/* Context Display */
+.context-display {
+  padding: 12px 16px;
+  background: #f9fafb;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.context-type {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2937;
+  margin-bottom: 4px;
+}
+
+.context-selection {
+  font-size: 11px;
+  color: #6b7280;
+}
+
+/* Suggestions Section */
+.suggestions-section {
+  padding: 16px;
+  flex: 1;
+}
+
+.suggestions-header {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #6b7280;
+  margin-bottom: 12px;
+}
+
+.suggestions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Suggestion Button */
+.suggestion-button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s;
+  text-align: left;
+  position: relative;
+}
+
+.suggestion-button:hover {
+  background: #f3f4f6;
+  border-color: #3b82f6;
+  transform: translateX(-2px);
+}
+
+.suggestion-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.suggestion-icon {
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.suggestion-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #374151;
+  flex: 1;
+}
+
+/* Spinner */
+.spinner {
+  position: absolute;
+  right: 12px;
+  color: #3b82f6;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* No Suggestions */
+.no-suggestions {
+  padding: 24px 16px;
+  text-align: center;
+}
+
+.no-suggestions-text {
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+/* Stats */
+.sidebar-stats {
+  display: flex;
+  gap: 16px;
+  padding: 12px 16px;
+  border-top: 1px solid #e5e7eb;
+  background: #f9fafb;
+  margin-top: auto;
+}
+
+.stat-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.stat-value {
+  font-size: 18px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.stat-label {
+  font-size: 10px;
+  color: #6b7280;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+/* Scrollbar */
+.smart-ai-sidebar::-webkit-scrollbar {
+  width: 6px;
+}
+
+.smart-ai-sidebar::-webkit-scrollbar-track {
+  background: #f9fafb;
+}
+
+.smart-ai-sidebar::-webkit-scrollbar-thumb {
+  background: #d1d5db;
+  border-radius: 3px;
+}
+
+.smart-ai-sidebar::-webkit-scrollbar-thumb:hover {
+  background: #9ca3af;
+}
+
+/* Dark Mode */
+@media (prefers-color-scheme: dark) {
+  .smart-ai-sidebar {
+    background: #1f2937;
+    border-left-color: #374151;
+  }
+
+  .sidebar-header {
+    border-bottom-color: #374151;
+  }
+
+  .sidebar-title {
+    color: #f3f4f6;
+  }
+
+  .context-display {
+    background: #111827;
+    border-bottom-color: #374151;
+  }
+
+  .context-type {
+    color: #f3f4f6;
+  }
+
+  .context-selection {
+    color: #9ca3af;
+  }
+
+  .suggestions-header {
+    color: #9ca3af;
+  }
+
+  .suggestion-button {
+    background: #374151;
+    border-color: #4b5563;
+  }
+
+  .suggestion-button:hover {
+    background: #4b5563;
+    border-color: #3b82f6;
+  }
+
+  .suggestion-label {
+    color: #e5e7eb;
+  }
+
+  .no-suggestions-text {
+    color: #6b7280;
+  }
+
+  .sidebar-stats {
+    background: #111827;
+    border-top-color: #374151;
+  }
+
+  .stat-value {
+    color: #f3f4f6;
+  }
+
+  .stat-label {
+    color: #9ca3af;
+  }
+
+  .smart-ai-sidebar::-webkit-scrollbar-track {
+    background: #111827;
+  }
+
+  .smart-ai-sidebar::-webkit-scrollbar-thumb {
+    background: #4b5563;
+  }
+
+  .smart-ai-sidebar::-webkit-scrollbar-thumb:hover {
+    background: #6b7280;
+  }
+}

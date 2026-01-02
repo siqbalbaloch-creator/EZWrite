@@ -1,0 +1,24 @@
+[package]
+name = "letters"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "letters_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.0", features = [] }
+
+[dependencies]
+tauri = { version = "2.0", features = [] }
+tauri-plugin-shell = "2.0"
+tauri-plugin-dialog = "2.0"
+tauri-plugin-fs = "2.0"
+tauri-plugin-opener = "2.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Document processing dependencies
+docx-rs = "0.4"
+html2text = "0.12"

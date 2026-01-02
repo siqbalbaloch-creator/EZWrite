@@ -1,0 +1,337 @@
+import React, { CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  DndContext,
+  DragEndEvent,
+  PointerSensor,
+  closestCorners,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  verticalListSortingStrategy,
+  useSortable,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import './CanvasSectionRenderer.css';
+import { createPortal } from 'react-dom';
+import {
+  blockRegistry,
+  getBlockRenderer,
+  type BlockRenderer,
+  type BlockType,
+  type BaseBlock,
+  type CanvasSection,
+} from './blockRegistry';
+import { TextContext } from './textContext';
+import { TextActionHandler } from '../ai/previewTypes';
+import { GripVertical, Trash2 } from 'lucide-react';
+const BLOCK_TYPE_OPTIONS: BlockType[] = [
+  'text',
+  'spreadsheet',
+  'chart',
+  'derived_table',
+  'insight',
+];
+
+const BLOCK_TYPE_LABELS: Record<BlockType, string> = {
+  text: 'Text',
+  spreadsheet: 'Spreadsheet',
+  chart: 'Chart',
+  derived_table: 'Derived table',
+  insight: 'Insight',
+};
+
+interface CanvasSectionRendererProps {
+  sections: CanvasSection[];
+  onTitleChange?: (sectionId: string, title: string) => void;
+  onRequestAddBlock?: (sectionId: string) => void;
+  activeAddMenuSectionId?: string | null;
+  onBlockTypeSelect?: (sectionId: string, type: BlockType) => void;
+  onDeleteBlock?: (sectionId: string, blockId: string) => void;
+  onReorderBlock?: (sectionId: string, from: number, to: number) => void;
+  onTextContextChange?: (context: TextContext | null) => void;
+  onTextActionRegister?: (blockId: string, handler: TextActionHandler | null) => void;
+  onBlockPointerDown?: (block: BaseBlock) => void;
+  onCanvasPointerDown?: () => void;
+}
+
+interface BlockItemProps {
+  block: BaseBlock;
+  sectionId: string;
+  renderer: BlockRenderer;
+  onDeleteBlock?: (sectionId: string, blockId: string) => void;
+  focusedBlockId: string | null;
+  onRequestFocus: (blockId: string) => void;
+  onTextContextChange?: (context: TextContext | null) => void;
+  onTextActionRegister?: (blockId: string, handler: TextActionHandler | null) => void;
+  onBlockPointerDown?: (block: BaseBlock) => void;
+}
+
+const BlockItem: React.FC<BlockItemProps> = ({
+  block,
+  sectionId,
+  renderer,
+  onDeleteBlock,
+  focusedBlockId,
+  onRequestFocus,
+  onTextContextChange,
+  onTextActionRegister,
+  onBlockPointerDown,
+}) => {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+  } = useSortable({ id: block.id });
+  const [isConfirming, setIsConfirming] = useState(false);
+  const [confirmationStyle, setConfirmationStyle] = useState<CSSProperties | null>(null);
+  const removeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const portalHostRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const host = document.createElement('div');
+    portalHostRef.current = host;
+    document.body.appendChild(host);
+    return () => {
+      document.body.removeChild(host);
+      portalHostRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isConfirming) {
+      setConfirmationStyle(null);
+    }
+  }, [isConfirming]);
+
+
+  const showConfirmation = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (!onDeleteBlock || !removeButtonRef.current || typeof window === 'undefined') return;
+    const rect = removeButtonRef.current.getBoundingClientRect();
+    setConfirmationStyle({
+      position: 'absolute',
+      top: rect.bottom + window.scrollY + 4,
+      left: rect.right + window.scrollX,
+    });
+    setIsConfirming(true);
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+      }}
+      className={`canvas-block${focusedBlockId === block.id ? ' is-focused' : ''}`}
+      data-block-id={block.id}
+      onPointerDownCapture={() => onBlockPointerDown?.(block)}
+      onMouseLeave={() => setIsConfirming(false)}
+      onMouseDown={(e) => {
+        e.stopPropagation();
+        onRequestFocus(block.id);
+      }}
+    >
+      <div className="canvas-block-action-rail">
+        <button
+          type="button"
+          className="canvas-block-handle"
+          {...attributes}
+          {...listeners}
+          aria-label="Drag block"
+        >
+          <GripVertical size={18} />
+        </button>
+        <div className="canvas-block-delete-wrapper">
+          <button
+            type="button"
+            ref={removeButtonRef}
+            className="canvas-block-remove-btn"
+            aria-label="Remove block"
+            onClick={showConfirmation}
+          >
+            <Trash2 size={18} />
+          </button>
+        </div>
+      </div>
+        <div className="canvas-block-content">
+          {renderer(block, {
+            onTextContextChange,
+            onTextActionRegister,
+          })}
+        </div>
+      {portalHostRef.current &&
+        isConfirming &&
+        confirmationStyle &&
+        createPortal(
+          <div className="canvas-block-confirmation" style={confirmationStyle} role="alert">
+            <span>Remove block?</span>
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onDeleteBlock?.(sectionId, block.id);
+                setIsConfirming(false);
+              }}
+            >
+              Yes
+            </button>
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                setIsConfirming(false);
+              }}
+            >
+              Cancel
+            </button>
+          </div>,
+          portalHostRef.current,
+        )}
+    </div>
+  );
+};
+
+export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
+  sections,
+  onTitleChange,
+  onRequestAddBlock,
+  activeAddMenuSectionId,
+  onBlockTypeSelect,
+  onDeleteBlock,
+  onReorderBlock,
+  onTextContextChange,
+  onTextActionRegister,
+  onBlockPointerDown,
+  onCanvasPointerDown,
+}) => {
+  const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+  );
+
+  const handleDragEnd = (sectionId: string, event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const section = sections.find((sec) => sec.id === sectionId);
+    if (!section) return;
+    const fromIndex = section.blocks.findIndex((block) => block.id === active.id);
+    const toIndex = section.blocks.findIndex((block) => block.id === over.id);
+    if (fromIndex === -1 || toIndex === -1) return;
+    onReorderBlock?.(sectionId, fromIndex, toIndex);
+  };
+
+  useEffect(() => {
+    const down = (event: MouseEvent) => {
+      const target = event.target as HTMLElement;
+      if (canvasRef.current?.contains(target) && target.closest('.canvas-block')) return;
+      setFocusedBlockId(null);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setFocusedBlockId(null);
+      }
+    };
+    document.addEventListener('mousedown', down);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', down);
+      document.removeEventListener('keydown', key);
+    };
+  }, []);
+
+  const handleBlockFocus = useCallback((blockId: string) => {
+    setFocusedBlockId(blockId);
+  }, []);
+
+  const handleCanvasPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    if (canvasRef.current?.contains(target) && target.closest('.canvas-block')) return;
+    setFocusedBlockId(null);
+    onCanvasPointerDown?.();
+  };
+
+  return (
+    <div
+      ref={canvasRef}
+      className={`canvas-section-list${focusedBlockId ? ' has-focus' : ''}`}
+      onPointerDown={handleCanvasPointerDown}
+    >
+      {sections
+        .slice()
+        .sort((a, b) => a.order - b.order)
+        .map((section) => (
+          <section key={section.id} className="canvas-section">
+            <input
+              className="canvas-section-title-input"
+              value={section.title}
+              onChange={(event) => onTitleChange?.(section.id, event.target.value)}
+              aria-label={`Section title ${section.title}`}
+              spellCheck={false}
+            />
+
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCorners}
+              onDragEnd={(event) => handleDragEnd(section.id, event)}
+            >
+              <SortableContext
+                items={section.blocks.map((block) => block.id)}
+                strategy={verticalListSortingStrategy}
+              >
+                <div className="canvas-section-block-list">
+                  {section.blocks.map((block) => {
+                    const renderer = getBlockRenderer(block.type);
+                    return (
+                      <BlockItem
+                        key={block.id}
+                        block={block}
+                        sectionId={section.id}
+                        renderer={renderer}
+                        onDeleteBlock={onDeleteBlock}
+                        focusedBlockId={focusedBlockId}
+                        onRequestFocus={handleBlockFocus}
+                        onTextContextChange={onTextContextChange}
+                        onTextActionRegister={onTextActionRegister}
+                        onBlockPointerDown={onBlockPointerDown}
+                      />
+                    );
+                  })}
+                </div>
+              </SortableContext>
+            </DndContext>
+
+        <div className="canvas-section-add-blocks">
+              <button
+                type="button"
+                className="canvas-section-add-block-button"
+                onClick={() => onRequestAddBlock?.(section.id)}
+              >
+                + Add block
+              </button>
+              {activeAddMenuSectionId === section.id ? (
+                <div className="canvas-add-menu">
+                  {BLOCK_TYPE_OPTIONS.map((type) => (
+                    <button
+                      key={type}
+                      type="button"
+                      className="canvas-add-menu-btn"
+                      onClick={() => onBlockTypeSelect?.(section.id, type)}
+                    >
+                      {BLOCK_TYPE_LABELS[type]}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          </section>
+        ))}
+    </div>
+  );
+};

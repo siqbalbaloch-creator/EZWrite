@@ -1,0 +1,111 @@
+/* DocumentTypeDropdown.css - Compact dropdown */
+
+.doc-type-dropdown {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 4px;
+  background: white;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1),
+              0 2px 4px -1px rgba(0, 0, 0, 0.06);
+  min-width: 220px;
+  z-index: 1000;
+  overflow: hidden;
+  animation: dropdownSlideIn 0.15s ease-out;
+}
+
+@keyframes dropdownSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.doc-type-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: none;
+  background: white;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s;
+  border-bottom: 1px solid #f3f4f6;
+}
+
+.doc-type-dropdown-item:last-child {
+  border-bottom: none;
+}
+
+.doc-type-dropdown-item:hover {
+  background: #f9fafb;
+}
+
+.doc-type-dropdown-item:active {
+  background: #f3f4f6;
+}
+
+.doc-type-dropdown-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  flex-shrink: 0;
+}
+
+.doc-type-dropdown-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.doc-type-dropdown-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+  margin-bottom: 2px;
+}
+
+.doc-type-dropdown-desc {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+/* Dark mode */
+.app.dark .doc-type-dropdown {
+  background: #1e293b;
+  border-color: #374151;
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.3),
+              0 2px 4px -1px rgba(0, 0, 0, 0.2);
+}
+
+.app.dark .doc-type-dropdown-item {
+  background: #1e293b;
+  border-bottom-color: #374151;
+}
+
+.app.dark .doc-type-dropdown-item:hover {
+  background: #374151;
+}
+
+.app.dark .doc-type-dropdown-item:active {
+  background: #4b5563;
+}
+
+.app.dark .doc-type-dropdown-title {
+  color: #f3f4f6;
+}
+
+.app.dark .doc-type-dropdown-desc {
+  color: #9ca3af;
+}

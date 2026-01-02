@@ -1,0 +1,2267 @@
+// SpreadsheetGrid.tsx - FIXED to use DataStore props
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SpreadsheetCell } from './SpreadsheetCell';
+import { QuantumSheetChartObject, type SheetChartPlacement } from './QuantumSheetChartObject';
+import { createColumnSchema } from '../../models/dataStore';
+import type { ChartData, TableData, ColumnSchema } from '../../models/dataStore';
+import { useDataStoreStore } from '../../stores/dataStoreStore';
+import { getCellId as getA1CellId, colToLetter, type CellFormat } from '../../stores/spreadsheetStore';
+import { useIsolatedSpreadsheetStore } from '../../canvas/SpreadsheetStoreProvider';
+import { shiftA1Formula } from '../../utils/spreadsheetFormula';
+
+const DEFAULT_COL_WIDTH = 100;
+const DEFAULT_ROW_HEIGHT = 32;
+const LETTER_HEADER_HEIGHT = 22;
+const HEADER_HEIGHT = 32;
+const HEADER_WIDTH = 50;
+const OVERSCAN_ROWS = 5;
+
+const MIN_COL_WIDTH = 60;
+const MAX_COL_WIDTH = 520;
+const MIN_ROW_HEIGHT = 24;
+const MAX_ROW_HEIGHT = 260;
+
+interface SpreadsheetGridProps {
+  tableId: string;
+  onCellChange?: (row: number, col: number, value: any) => void;
+  chartObjects?: SheetChartPlacement[];
+  selectedChartId?: string | null;
+  onSelectChart?: (id: string) => void;
+  onChangeChart?: (next: SheetChartPlacement) => void;
+  onCommitChart?: (next: SheetChartPlacement) => void;
+  onDeleteChart?: (id: string) => void;
+  onBackgroundPointerDown?: () => void;
+  getChartConfig?: (chartId: string) => ChartData['config'] | undefined;
+  onUpdateChart?: (chartId: string, updates: Partial<ChartData>) => void;
+  headerHeight?: number;
+  onHeaderHeightChange?: (height: number) => void;
+  onRecordUndo?: () => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
+}
+
+export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({ 
+  tableId,
+  onCellChange, 
+  chartObjects,
+  selectedChartId,
+  onSelectChart,
+  onChangeChart,
+  onCommitChart,
+  onDeleteChart,
+  onBackgroundPointerDown,
+  getChartConfig,
+  onUpdateChart,
+  headerHeight: headerHeightProp,
+  onHeaderHeightChange,
+  onRecordUndo,
+  onUndo,
+  onRedo,
+}) => {
+  const getTable = useDataStoreStore((s) => s.getTable);
+  const subscribeToData = useDataStoreStore((s) => s.subscribeToData);
+  const addRow = useDataStoreStore((s) => s.addRow);
+  const deleteRow = useDataStoreStore((s) => s.deleteRow);
+  const updateCellValue = useDataStoreStore((s) => s.updateCellValue);
+  const addColumn = useDataStoreStore((s) => s.addColumn);
+  const updateData = useDataStoreStore((s) => s.updateData);
+  const updateColumnSchema = useDataStoreStore((s) => s.updateColumnSchema);
+  const blockStore = useIsolatedSpreadsheetStore();
+  const selectPaletteCell = blockStore((s) => s.selectCell);
+  const selectPaletteRange = blockStore((s) => s.selectRange);
+  const clearPaletteSelection = blockStore((s) => s.clearSelection);
+  const setPaletteActiveCell = blockStore((s) => s.setActiveCell);
+  const getSpreadsheetCell = blockStore((s) => s.getCell);
+  const setSpreadsheetCellValue = blockStore((s) => s.setCellValue);
+  const setSpreadsheetCellFormula = blockStore((s) => s.setCellFormula);
+  const setIsFillDragging = blockStore((s) => s.setIsFillDragging);
+  const setCellFormat = blockStore((s) => s.setCellFormat);
+  const getCellFormat = blockStore((s) => s.getCellFormat);
+  const columnWidths = blockStore((s) => s.columnWidths);
+  const rowHeights = blockStore((s) => s.rowHeights);
+  const setColumnWidth = blockStore((s) => s.setColumnWidth);
+  const setRowHeight = blockStore((s) => s.setRowHeight);
+  const mergedCells = blockStore((s) => s.mergedCells);
+  const cellMergeMap = blockStore((s) => s.cellMergeMap);
+  const headerRowEnabled = blockStore((s) => s.headerRowEnabled);
+
+  const [table, setTable] = useState<TableData | null>(() => getTable(tableId));
+  const [selectedCell, setSelectedCell] = useState<{ rowId: string; colId: string } | null>(null);
+  const [anchorCell, setAnchorCell] = useState<{ rowId: string; colId: string } | null>(null);
+  const [selectedRange, setSelectedRange] = useState<Set<string>>(new Set());
+  const [pendingEditKey, setPendingEditKey] = useState<string | null>(null);
+  const [pendingEditValue, setPendingEditValue] = useState<string | undefined>(undefined);
+  const [isFormulaMode, setIsFormulaMode] = useState(false);
+  const [formulaTargetCell, setFormulaTargetCell] = useState<string | null>(null);
+  const [rawFormulaString, setRawFormulaString] = useState('');
+  const [formulaRangeText, setFormulaRangeText] = useState<string | null>(null);
+  const [recentRowId, setRecentRowId] = useState<string | null>(null);
+  const [deletingRowIds, setDeletingRowIds] = useState<Set<string>>(new Set());
+  const [openColumnMenuId, setOpenColumnMenuId] = useState<string | null>(null);
+  const [confirmColumnDeleteId, setConfirmColumnDeleteId] = useState<string | null>(null);
+  const [selectedColumnId, setSelectedColumnId] = useState<string | null>(null);
+  const [editingColumnId, setEditingColumnId] = useState<string | null>(null);
+  const [editingColumnName, setEditingColumnName] = useState('');
+  const pendingDeleteTimers = useRef<Map<string, number>>(new Map());
+  const clipboardRef = useRef<{
+    rowStart: number;
+    colStart: number;
+    rows: number;
+    cols: number;
+    cells: Array<Array<{ formula?: string; value: any; format?: CellFormat | null }>>;
+  } | null>(null);
+  const isFillDraggingRef = useRef(false);
+  const fillTargetRef = useRef<{ row: number; col: number } | null>(null);
+  const fillBaseRef = useRef<{ minRow: number; maxRow: number; minCol: number; maxCol: number } | null>(null);
+
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [headerHeight, setHeaderHeight] = useState(headerHeightProp ?? HEADER_HEIGHT);
+  const headerResizeRef = useRef<{ startY: number; startHeight: number } | null>(null);
+  const [visibleRange, setVisibleRange] = useState({
+    startRow: 0,
+    endRow: 30,
+  });
+
+  // Subscribe to table updates
+  useEffect(() => {
+    setTable(getTable(tableId));
+    return subscribeToData(tableId, (next) => {
+      setTable(next as TableData | null);
+    });
+  }, [getTable, subscribeToData, tableId]);
+
+  useEffect(() => {
+    setSelectedCell(null);
+    setAnchorCell(null);
+    setSelectedRange(new Set());
+    setPendingEditKey(null);
+    setPendingEditValue(undefined);
+    setFormulaTargetCell(null);
+    setIsFormulaMode(false);
+    setRawFormulaString('');
+    setFormulaRangeText(null);
+    setSelectedColumnId(null);
+    setOpenColumnMenuId(null);
+    setConfirmColumnDeleteId(null);
+    setEditingColumnId(null);
+    setEditingColumnName('');
+    const activeInput = document.activeElement as HTMLElement | null;
+    if (activeInput?.closest('.spreadsheet-cell input')) {
+      (activeInput as HTMLInputElement).blur();
+    }
+    if (gridRef.current) {
+      gridRef.current.scrollTop = 0;
+      gridRef.current.scrollLeft = 0;
+      gridRef.current.focus();
+    }
+  }, [tableId]);
+
+  const columns: ColumnSchema[] = useMemo(() => table?.columns || [], [table]);
+  const rowsData = useMemo(() => table?.rowData || [], [table]);
+  const rowIndexById = useMemo(() => new Map(rowsData.map((row, idx) => [row.id, idx])), [rowsData]);
+  const colIndexById = useMemo(() => new Map(columns.map((col, idx) => [col.id, idx])), [columns]);
+
+  const colCount = columns.length;
+  const rowCount = rowsData.length;
+
+  // Auto-seed a first column if table has none, so the grid can render and accept data entry.
+  useEffect(() => {
+    if (tableId && table && (table.columns?.length || 0) === 0) {
+      addColumn(tableId, { name: 'Column 1', type: 'string' });
+    }
+  }, [tableId, table, addColumn]);
+
+  // Ensure new columns have a default width
+  useEffect(() => {
+    if (!columns) return;
+    columns.forEach((_, idx) => {
+      if (!columnWidths.has(idx)) {
+        setColumnWidth(idx, DEFAULT_COL_WIDTH);
+      }
+    });
+  }, [columns, columnWidths, setColumnWidth]);
+
+  const getColId = useCallback((colIndex: number) => columns[colIndex]?.id, [columns]);
+  const getRowId = useCallback((rowIndex: number) => rowsData[rowIndex]?.id, [rowsData]);
+
+  const ensureRow = useCallback(
+    async (targetIndex: number) => {
+      let currentRows = rowsData.length;
+      while (currentRows <= targetIndex) {
+        const newId = await addRow(tableId);
+        setRecentRowId(newId);
+        currentRows += 1;
+      }
+      const newRowId = getRowId(targetIndex) || rowsData[targetIndex]?.id;
+      return newRowId;
+    },
+    [addRow, getRowId, rowsData, tableId],
+  );
+
+  const ensureCol = useCallback(
+    async (targetIndex: number) => {
+      let currentCols = columns.length;
+      while (currentCols <= targetIndex) {
+        await addColumn(tableId, { name: `Column ${currentCols + 1}` });
+        currentCols += 1;
+      }
+      return getColId(targetIndex) || columns[targetIndex]?.id;
+    },
+    [addColumn, columns, getColId, tableId],
+  );
+
+  const getColumnWidth = (colIndex: number) => columnWidths.get(colIndex) || DEFAULT_COL_WIDTH;
+  const getRowHeight = (rowIndex: number) => rowHeights.get(rowIndex) || DEFAULT_ROW_HEIGHT;
+
+  const getMergeInfo = useCallback(
+    (row: number, col: number) => {
+      const a1 = getA1CellId(row, col);
+      const anchorId = cellMergeMap.get(a1);
+      if (!anchorId) return null;
+      const range = mergedCells.get(anchorId);
+      if (!range) return null;
+      return { anchorId, range, isAnchor: anchorId === a1 };
+    },
+    [cellMergeMap, mergedCells],
+  );
+
+  const updateVisibleRange = useCallback(() => {
+    if (!gridRef.current) return;
+
+    const container = gridRef.current;
+    const scrollTop = container.scrollTop;
+    const viewportHeight = container.clientHeight;
+
+    const adjustedTop = Math.max(0, scrollTop - headerHeight);
+    const adjustedBottom = Math.max(0, scrollTop + viewportHeight - headerHeight);
+
+    const offsets: number[] = new Array(rowCount + 1);
+    offsets[0] = 0;
+    for (let r = 0; r < rowCount; r++) {
+      offsets[r + 1] = offsets[r] + getRowHeight(r);
+    }
+
+    const lowerBound = (arr: number[], value: number) => {
+      let lo = 0;
+      let hi = arr.length - 1;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (arr[mid] < value) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    };
+
+    const rawStart = Math.max(0, lowerBound(offsets, adjustedTop) - 1);
+    const rawEnd = Math.min(rowCount - 1, lowerBound(offsets, adjustedBottom));
+
+    const startRow = Math.max(0, rawStart - OVERSCAN_ROWS);
+    const endRow = Math.min(rowCount - 1, rawEnd + OVERSCAN_ROWS);
+
+    setVisibleRange({ startRow, endRow });
+  }, [rowCount, rowHeights, headerHeight]);
+
+  useEffect(() => {
+    updateVisibleRange();
+    const el = gridRef.current;
+    if (!el) return;
+    el.addEventListener('scroll', updateVisibleRange);
+    return () => el.removeEventListener('scroll', updateVisibleRange);
+  }, [updateVisibleRange]);
+
+  useEffect(() => {
+    if (headerHeightProp == null) return;
+    setHeaderHeight(headerHeightProp);
+  }, [headerHeightProp]);
+
+  useEffect(() => {
+    if (!recentRowId) return;
+    const timer = window.setTimeout(() => setRecentRowId(null), 180);
+    return () => window.clearTimeout(timer);
+  }, [recentRowId]);
+
+  const isSelectingRef = useRef(false);
+  const selectionStartRef = useRef<{ row: number; col: number } | null>(null);
+
+  const handleMouseDown = useCallback((row: number, col: number, e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    isSelectingRef.current = true;
+    selectionStartRef.current = { row, col };
+    if (isFormulaMode && formulaTargetCell) {
+      e.preventDefault();
+      const rowId = getRowId(row);
+      const colId = getColId(col);
+      if (rowId && colId) {
+        const key = `${rowId}:${colId}`;
+        setSelectedRange(new Set([key]));
+      }
+      return;
+    }
+    const rowId = getRowId(row);
+    const colId = getColId(col);
+    if (rowId && colId) {
+      const key = `${rowId}:${colId}`;
+      setSelectedCell({ rowId, colId });
+      setAnchorCell({ rowId, colId });
+      setSelectedRange(new Set([key]));
+    }
+  }, [getColId, getRowId, isFormulaMode, formulaTargetCell]);
+
+  const handleMouseMove = useCallback((row: number, col: number) => {
+    if (isFillDraggingRef.current) {
+      fillTargetRef.current = { row, col };
+      return;
+    }
+    if (!isSelectingRef.current || !selectionStartRef.current) return;
+    const startRow = selectionStartRef.current.row;
+    const startCol = selectionStartRef.current.col;
+    const minRow = Math.min(startRow, row);
+    const maxRow = Math.max(startRow, row);
+    const minCol = Math.min(startCol, col);
+    const maxCol = Math.max(startCol, col);
+    const next = new Set<string>();
+    for (let r = minRow; r <= maxRow; r++) {
+      const rId = getRowId(r);
+      if (!rId) continue;
+      for (let c = minCol; c <= maxCol; c++) {
+        const cId = getColId(c);
+        if (!cId) continue;
+        next.add(`${rId}:${cId}`);
+      }
+    }
+    setSelectedRange(next);
+  }, [getRowId, getColId]);
+
+  const handleMouseUp = useCallback(() => {
+    isSelectingRef.current = false;
+    if (!isFillDraggingRef.current) return;
+    isFillDraggingRef.current = false;
+    setIsFillDragging(false);
+    const base = fillBaseRef.current;
+    const target = fillTargetRef.current;
+    fillBaseRef.current = null;
+    fillTargetRef.current = null;
+    if (!base || !target) return;
+    onRecordUndo?.();
+    const minRow = Math.min(base.minRow, target.row);
+    const maxRow = Math.max(base.maxRow, target.row);
+    const minCol = Math.min(base.minCol, target.col);
+    const maxCol = Math.max(base.maxCol, target.col);
+    const baseHeight = base.maxRow - base.minRow + 1;
+    const baseWidth = base.maxCol - base.minCol + 1;
+    if (baseHeight <= 0 || baseWidth <= 0) return;
+
+    const sourceCells: Array<Array<{ formula?: string; value: any; format?: CellFormat | null }>> = [];
+    const numericCoords: Array<{ row: number; col: number; value: number }> = [];
+    const textCoords: Array<{ row: number; col: number; value: string }> = [];
+    for (let r = 0; r < baseHeight; r++) {
+      const rowOut: Array<{ formula?: string; value: any; format?: CellFormat | null }> = [];
+      for (let c = 0; c < baseWidth; c++) {
+        const rowIndex = base.minRow + r;
+        const colIndex = base.minCol + c;
+        const rowId = getRowId(rowIndex);
+        const colId = getColId(colIndex);
+        if (!rowId || !colId) {
+          rowOut.push({ value: '' });
+          continue;
+        }
+        const a1 = getA1CellId(rowIndex, colIndex);
+        const storeCell = getSpreadsheetCell(a1);
+        const rawValue = rowsData[rowIndex]?.values?.[colId];
+        const format = getCellFormat(a1) ?? null;
+        if (storeCell?.formula) {
+          rowOut.push({ formula: storeCell.formula, value: storeCell.value, format });
+        } else {
+          rowOut.push({ value: rawValue ?? '', format });
+          const numeric =
+            typeof rawValue === 'number'
+              ? rawValue
+              : typeof rawValue === 'string' && rawValue.trim() !== '' && !Number.isNaN(Number(rawValue))
+                ? Number(rawValue)
+                : null;
+          if (numeric !== null) {
+            numericCoords.push({ row: rowIndex, col: colIndex, value: numeric });
+          } else if (typeof rawValue === 'string' && rawValue.trim() !== '') {
+            textCoords.push({ row: rowIndex, col: colIndex, value: rawValue });
+          }
+        }
+      }
+      sourceCells.push(rowOut);
+    }
+
+    const canSeries =
+      numericCoords.length >= 2 &&
+      (baseHeight === 1 || baseWidth === 1);
+    const seriesStep = (() => {
+      if (!canSeries) return null;
+      const sorted = [...numericCoords].sort((a, b) =>
+        baseHeight === 1 ? a.col - b.col : a.row - b.row,
+      );
+      const step = sorted[1].value - sorted[0].value;
+      const isValid = sorted.slice(2).every((item, idx) => {
+        return item.value - sorted[idx + 0].value === step;
+      });
+      return isValid ? step : null;
+    })();
+
+    const daySequence = [
+      'monday',
+      'tuesday',
+      'wednesday',
+      'thursday',
+      'friday',
+      'saturday',
+      'sunday',
+    ];
+    const daySequenceShort = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+    const monthSequence = [
+      'january',
+      'february',
+      'march',
+      'april',
+      'may',
+      'june',
+      'july',
+      'august',
+      'september',
+      'october',
+      'november',
+      'december',
+    ];
+    const monthSequenceShort = [
+      'jan',
+      'feb',
+      'mar',
+      'apr',
+      'may',
+      'jun',
+      'jul',
+      'aug',
+      'sep',
+      'oct',
+      'nov',
+      'dec',
+    ];
+
+    const getCasePattern = (value: string) => {
+      if (value.toUpperCase() === value) return 'upper';
+      if (value.toLowerCase() === value) return 'lower';
+      return 'title';
+    };
+
+    const applyCase = (value: string, pattern: string) => {
+      if (pattern === 'upper') return value.toUpperCase();
+      if (pattern === 'lower') return value.toLowerCase();
+      return value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
+    };
+
+    const resolveTextSeries = () => {
+      if (textCoords.length < 1) return null;
+      if (!(baseHeight === 1 || baseWidth === 1)) return null;
+      const sorted = [...textCoords].sort((a, b) =>
+        baseHeight === 1 ? a.col - b.col : a.row - b.row,
+      );
+      const normalized = sorted.map((item) => item.value.trim().toLowerCase());
+      const patterns = sorted.map((item) => getCasePattern(item.value.trim()));
+
+      const checkSequence = (sequence: string[]) => {
+        const indices = normalized.map((val) => sequence.indexOf(val));
+        if (indices.some((idx) => idx === -1)) return null;
+        if (indices.length === 1) return { sequence, step: 1 };
+        const step = (indices[1] - indices[0] + sequence.length) % sequence.length;
+        if (step === 0) return null;
+        for (let i = 1; i < indices.length; i++) {
+          const expected = (indices[i - 1] + step) % sequence.length;
+          if (indices[i] !== expected) return null;
+        }
+        return { sequence, step };
+      };
+
+      const result =
+        checkSequence(daySequence) ||
+        checkSequence(daySequenceShort) ||
+        checkSequence(monthSequence) ||
+        checkSequence(monthSequenceShort);
+      if (!result) return null;
+      return {
+        sequence: result.sequence,
+        step: result.step,
+        startIndex: result.sequence.indexOf(normalized[normalized.length - 1]),
+        lastPos: sorted[sorted.length - 1],
+        patterns,
+      };
+    };
+
+    const textSeries = resolveTextSeries();
+
+    for (let row = minRow; row <= maxRow; row++) {
+      for (let col = minCol; col <= maxCol; col++) {
+        if (row >= base.minRow && row <= base.maxRow && col >= base.minCol && col <= base.maxCol) {
+          continue;
+        }
+        const rowId = getRowId(row);
+        const colId = getColId(col);
+        if (!rowId || !colId) continue;
+        const srcRow = base.minRow + ((row - base.minRow) % baseHeight + baseHeight) % baseHeight;
+        const srcCol = base.minCol + ((col - base.minCol) % baseWidth + baseWidth) % baseWidth;
+        const src = sourceCells[srcRow - base.minRow][srcCol - base.minCol];
+        const rowDelta = row - srcRow;
+        const colDelta = col - srcCol;
+        const targetA1 = getA1CellId(row, col);
+        if (src.formula) {
+          const shifted = shiftA1Formula(src.formula, rowDelta, colDelta);
+          updateCellValue(tableId, rowId, colId, shifted);
+          setSpreadsheetCellFormula(targetA1, shifted);
+          onCellChange?.(row, col, shifted);
+        } else {
+          let nextValue = src.value;
+          if (seriesStep !== null) {
+            if (baseHeight === 1 && baseWidth >= 2 && minCol !== maxCol) {
+              const sorted = [...numericCoords].sort((a, b) => a.col - b.col);
+              const last = sorted[sorted.length - 1];
+              if (col >= last.col) {
+                nextValue = last.value + seriesStep * (col - last.col);
+              }
+            } else if (baseWidth === 1 && baseHeight >= 2 && minRow !== maxRow) {
+              const sorted = [...numericCoords].sort((a, b) => a.row - b.row);
+              const last = sorted[sorted.length - 1];
+              if (row >= last.row) {
+                nextValue = last.value + seriesStep * (row - last.row);
+              }
+            }
+          } else if (textSeries) {
+            const sequence = textSeries.sequence;
+            if (baseHeight === 1 && baseWidth >= 1 && minCol !== maxCol) {
+              const delta = col - textSeries.lastPos.col;
+              if (delta > 0) {
+                const nextIndex = (textSeries.startIndex + textSeries.step * delta) % sequence.length;
+                const pattern = textSeries.patterns[textSeries.patterns.length - 1] || 'title';
+                nextValue = applyCase(sequence[nextIndex], pattern);
+              }
+            } else if (baseWidth === 1 && baseHeight >= 1 && minRow !== maxRow) {
+              const delta = row - textSeries.lastPos.row;
+              if (delta > 0) {
+                const nextIndex = (textSeries.startIndex + textSeries.step * delta) % sequence.length;
+                const pattern = textSeries.patterns[textSeries.patterns.length - 1] || 'title';
+                nextValue = applyCase(sequence[nextIndex], pattern);
+              }
+            }
+          } else if (baseHeight === 1 && baseWidth === 1 && typeof src.value === 'number') {
+            if (minRow !== maxRow && baseWidth === 1) {
+              nextValue = src.value + (row - base.minRow);
+            } else if (minCol !== maxCol && baseHeight === 1) {
+              nextValue = src.value + (col - base.minCol);
+            }
+          }
+          updateCellValue(tableId, rowId, colId, nextValue ?? '');
+          setSpreadsheetCellValue(targetA1, nextValue ?? '');
+          onCellChange?.(row, col, nextValue ?? '');
+        }
+        setCellFormat(targetA1, src.format ?? null);
+      }
+    }
+  }, [
+    getColId,
+    getRowId,
+    getSpreadsheetCell,
+    getCellFormat,
+    onRecordUndo,
+    onCellChange,
+    rowsData,
+    setIsFillDragging,
+    setSpreadsheetCellFormula,
+    setSpreadsheetCellValue,
+    setCellFormat,
+    tableId,
+    updateCellValue,
+  ]);
+
+  useEffect(() => {
+    document.addEventListener("mouseup", handleMouseUp);
+    return () => document.removeEventListener("mouseup", handleMouseUp);
+  }, [handleMouseUp]);
+
+  const getSelectionBounds = useCallback(() => {
+    if (selectedRange.size === 0 && !selectedCell) return null;
+    let minRow = Infinity;
+    let maxRow = -Infinity;
+    let minCol = Infinity;
+    let maxCol = -Infinity;
+    if (selectedRange.size > 0) {
+      selectedRange.forEach((key) => {
+        const [rowId, colId] = key.split(':');
+        const rowIndex = rowIndexById.get(rowId);
+        const colIndex = colIndexById.get(colId);
+        if (rowIndex == null || colIndex == null) return;
+        minRow = Math.min(minRow, rowIndex);
+        maxRow = Math.max(maxRow, rowIndex);
+        minCol = Math.min(minCol, colIndex);
+        maxCol = Math.max(maxCol, colIndex);
+      });
+    } else if (selectedCell) {
+      const rowIndex = rowIndexById.get(selectedCell.rowId);
+      const colIndex = colIndexById.get(selectedCell.colId);
+      if (rowIndex != null && colIndex != null) {
+        minRow = rowIndex;
+        maxRow = rowIndex;
+        minCol = colIndex;
+        maxCol = colIndex;
+      }
+    }
+    if (!Number.isFinite(minRow) || !Number.isFinite(minCol)) return null;
+    return { minRow, maxRow, minCol, maxCol };
+  }, [colIndexById, rowIndexById, selectedCell, selectedRange]);
+
+  const captureClipboard = useCallback(() => {
+    const bounds = getSelectionBounds();
+    if (!bounds) return null;
+    const rows = bounds.maxRow - bounds.minRow + 1;
+    const cols = bounds.maxCol - bounds.minCol + 1;
+    const cells: Array<Array<{ formula?: string; value: any; format?: CellFormat | null }>> = [];
+    for (let r = 0; r < rows; r++) {
+      const rowOut: Array<{ formula?: string; value: any; format?: CellFormat | null }> = [];
+      for (let c = 0; c < cols; c++) {
+        const rowIndex = bounds.minRow + r;
+        const colIndex = bounds.minCol + c;
+        const rowId = getRowId(rowIndex);
+        const colId = getColId(colIndex);
+        if (!rowId || !colId) {
+          rowOut.push({ value: '' });
+          continue;
+        }
+        const a1 = getA1CellId(rowIndex, colIndex);
+        const storeCell = getSpreadsheetCell(a1);
+        const format = getCellFormat(a1) ?? null;
+        const rawValue = rowsData[rowIndex]?.values?.[colId];
+        if (storeCell?.formula) {
+          rowOut.push({ formula: storeCell.formula, value: storeCell.value, format });
+        } else {
+          rowOut.push({ value: rawValue ?? '', format });
+        }
+      }
+      cells.push(rowOut);
+    }
+    return { rowStart: bounds.minRow, colStart: bounds.minCol, rows, cols, cells };
+  }, [getColId, getRowId, getSelectionBounds, getSpreadsheetCell, getCellFormat, rowsData]);
+
+  const applyClipboardPaste = useCallback(
+    async (
+      startRow: number,
+      startCol: number,
+      payload: {
+        rowStart: number;
+        colStart: number;
+        rows: number;
+        cols: number;
+        cells: Array<Array<{ formula?: string; value: any; format?: CellFormat | null }>>;
+      },
+    ) => {
+      onRecordUndo?.();
+      for (let r = 0; r < payload.rows; r++) {
+        for (let c = 0; c < payload.cols; c++) {
+          const targetRow = startRow + r;
+          const targetCol = startCol + c;
+          await ensureRow(targetRow);
+          await ensureCol(targetCol);
+          const rowId = getRowId(targetRow);
+          const colId = getColId(targetCol);
+          if (!rowId || !colId) continue;
+          const cell = payload.cells[r][c];
+          const rowDelta = targetRow - (payload.rowStart + r);
+          const colDelta = targetCol - (payload.colStart + c);
+          const targetA1 = getA1CellId(targetRow, targetCol);
+          if (cell.formula) {
+            const shifted = shiftA1Formula(cell.formula, rowDelta, colDelta);
+            updateCellValue(tableId, rowId, colId, shifted);
+            setSpreadsheetCellFormula(targetA1, shifted);
+            onCellChange?.(targetRow, targetCol, shifted);
+          } else {
+            updateCellValue(tableId, rowId, colId, cell.value ?? '');
+            setSpreadsheetCellValue(targetA1, cell.value ?? '');
+            onCellChange?.(targetRow, targetCol, cell.value ?? '');
+          }
+          setCellFormat(targetA1, cell.format ?? null);
+        }
+      }
+    },
+    [
+      ensureCol,
+      ensureRow,
+      getColId,
+      getRowId,
+      onCellChange,
+      onRecordUndo,
+      setSpreadsheetCellFormula,
+      setSpreadsheetCellValue,
+      setCellFormat,
+      tableId,
+      updateCellValue,
+    ],
+  );
+
+  useEffect(() => {
+    const toA1Id = (rowId: string, colId: string) => {
+      const rowIndex = rowIndexById.get(rowId);
+      const colIndex = colIndexById.get(colId);
+      if (rowIndex == null || colIndex == null) return null;
+      return getA1CellId(rowIndex, colIndex);
+    };
+
+    if (!selectedCell && selectedRange.size === 0) {
+      clearPaletteSelection();
+      return;
+    }
+
+    if (selectedRange.size > 0) {
+      let minRow = Infinity;
+      let maxRow = -Infinity;
+      let minCol = Infinity;
+      let maxCol = -Infinity;
+      selectedRange.forEach((key) => {
+        const [rowId, colId] = key.split(':');
+        const rowIndex = rowIndexById.get(rowId);
+        const colIndex = colIndexById.get(colId);
+        if (rowIndex == null || colIndex == null) return;
+        minRow = Math.min(minRow, rowIndex);
+        maxRow = Math.max(maxRow, rowIndex);
+        minCol = Math.min(minCol, colIndex);
+        maxCol = Math.max(maxCol, colIndex);
+      });
+      if (Number.isFinite(minRow) && Number.isFinite(minCol)) {
+        const start = getA1CellId(minRow, minCol);
+        const end = getA1CellId(maxRow, maxCol);
+        selectPaletteRange(start, end);
+      }
+    }
+
+    if (selectedCell) {
+      const a1 = toA1Id(selectedCell.rowId, selectedCell.colId);
+      if (a1) {
+        setPaletteActiveCell(a1);
+        if (selectedRange.size === 0) {
+          selectPaletteCell(a1);
+        }
+      }
+    }
+  }, [
+    clearPaletteSelection,
+    colIndexById,
+    rowIndexById,
+    selectPaletteCell,
+    selectPaletteRange,
+    selectedCell,
+    selectedRange,
+    setPaletteActiveCell,
+  ]);
+
+  const startHeaderResize = useCallback((clientY: number) => {
+    headerResizeRef.current = { startY: clientY, startHeight: headerHeight };
+  }, [headerHeight]);
+
+  useEffect(() => {
+    const handleMove = (e: MouseEvent) => {
+      if (!headerResizeRef.current) return;
+      const delta = e.clientY - headerResizeRef.current.startY;
+      const next = Math.min(MAX_ROW_HEIGHT, Math.max(MIN_ROW_HEIGHT, headerResizeRef.current.startHeight + delta));
+      setHeaderHeight(next);
+      onHeaderHeightChange?.(next);
+    };
+    const handleUp = () => {
+      headerResizeRef.current = null;
+    };
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseup', handleUp);
+    };
+  }, [onHeaderHeightChange]);
+
+  const selectedRowIds = useMemo(() => {
+    const ids = new Set<string>();
+    selectedRange.forEach((key) => {
+      const [rowId] = key.split(':');
+      if (rowId) ids.add(rowId);
+    });
+    if (selectedCell?.rowId) ids.add(selectedCell.rowId);
+    return ids;
+  }, [selectedCell?.rowId, selectedRange]);
+
+  const handleContextMenu = useCallback((e: React.MouseEvent, row: number, col: number) => {
+    e.preventDefault();
+    const rowId = getRowId(row);
+    const colId = getColId(col);
+    if (rowId && colId) {
+      const key = `${rowId}:${colId}`;
+      setSelectedCell({ rowId, colId });
+      setSelectedRange(new Set([key]));
+    }
+  }, [getRowId, getColId]);
+
+  const ensureSelection = useCallback(() => {
+    if (selectedCell || selectedRange.size > 0) return;
+    const rowId = getRowId(0);
+    const colId = getColId(0);
+    if (!rowId || !colId) return;
+    const key = `${rowId}:${colId}`;
+    setSelectedCell({ rowId, colId });
+    setAnchorCell({ rowId, colId });
+    setSelectedRange(new Set([key]));
+  }, [getColId, getRowId, selectedCell, selectedRange.size]);
+
+  const navigateToCell = useCallback(
+    async (rowIndex: number, colIndex: number, requestEdit: boolean) => {
+      const safeRow = Math.max(0, rowIndex);
+      const safeCol = Math.max(0, colIndex);
+
+      if (safeRow >= rowsData.length) {
+        await ensureRow(safeRow);
+      }
+      if (safeCol >= columns.length) {
+        await ensureCol(safeCol);
+      }
+
+      const latest = getTable(tableId);
+      const latestRows = latest?.rowData || rowsData;
+      const latestCols = latest?.columns || columns;
+      const rowId = latestRows[safeRow]?.id || getRowId(safeRow);
+      const colId = latestCols[safeCol]?.id || getColId(safeCol);
+      if (!rowId || !colId) return;
+
+      const key = `${rowId}:${colId}`;
+      setSelectedCell({ rowId, colId });
+      setAnchorCell({ rowId, colId });
+      setSelectedRange(new Set([key]));
+      setPendingEditValue(undefined);
+      setPendingEditKey(requestEdit ? key : null);
+      if (!requestEdit) {
+        requestAnimationFrame(() => {
+          gridRef.current?.focus();
+        });
+      }
+    },
+    [columns, ensureCol, ensureRow, getColId, getRowId, getTable, rowsData, tableId],
+  );
+
+  const startEditAtSelection = useCallback(
+    (initialValue?: string) => {
+      const currentRowIndex = selectedCell?.rowId ? rowIndexById.get(selectedCell.rowId) ?? 0 : 0;
+      const currentColIndex = selectedCell?.colId ? colIndexById.get(selectedCell.colId) ?? 0 : 0;
+      const rowId = getRowId(currentRowIndex);
+      const colId = getColId(currentColIndex);
+      if (!rowId || !colId) return;
+      const cellKey = `${rowId}:${colId}`;
+      setSelectedCell({ rowId, colId });
+      setAnchorCell({ rowId, colId });
+      setSelectedRange(new Set([cellKey]));
+      setPendingEditValue(initialValue);
+      setPendingEditKey(cellKey);
+      if (typeof initialValue === 'string' && initialValue.startsWith('=')) {
+        setIsFormulaMode(true);
+        setFormulaTargetCell(cellKey);
+        setRawFormulaString(initialValue);
+      } else {
+        setIsFormulaMode(false);
+        setFormulaTargetCell(null);
+        setRawFormulaString('');
+      }
+    },
+    [colIndexById, getColId, getRowId, rowIndexById, selectedCell?.colId, selectedCell?.rowId],
+  );
+
+  const handleFormulaInputChange = useCallback(
+    (cellKey: string, nextValue: string) => {
+      const isFormula = nextValue.trim().startsWith('=');
+      if (isFormula) {
+        if (!isFormulaMode) {
+          setIsFormulaMode(true);
+        }
+        if (formulaTargetCell !== cellKey) {
+          setFormulaTargetCell(cellKey);
+        }
+        setRawFormulaString((prev) => (prev === nextValue ? prev : nextValue));
+        return;
+      }
+      if (formulaTargetCell === cellKey) {
+        if (isFormulaMode) {
+          setIsFormulaMode(false);
+        }
+        setFormulaTargetCell(null);
+        setRawFormulaString('');
+        setFormulaRangeText(null);
+      }
+    },
+    [formulaTargetCell, isFormulaMode],
+  );
+
+  useEffect(() => {
+    if (!isFormulaMode || !formulaTargetCell) {
+      setFormulaRangeText(null);
+      return;
+    }
+    if (selectedRange.size === 0) {
+      setFormulaRangeText(null);
+      return;
+    }
+    if (selectedRange.size === 1 && selectedRange.has(formulaTargetCell)) {
+      setFormulaRangeText(null);
+      return;
+    }
+    let minRow = Infinity;
+    let maxRow = -Infinity;
+    let minCol = Infinity;
+    let maxCol = -Infinity;
+    selectedRange.forEach((key) => {
+      const [rowId, colId] = key.split(':');
+      const rowIndex = rowIndexById.get(rowId);
+      const colIndex = colIndexById.get(colId);
+      if (rowIndex == null || colIndex == null) return;
+      minRow = Math.min(minRow, rowIndex);
+      maxRow = Math.max(maxRow, rowIndex);
+      minCol = Math.min(minCol, colIndex);
+      maxCol = Math.max(maxCol, colIndex);
+    });
+    if (Number.isFinite(minRow) && Number.isFinite(minCol)) {
+      const start = getA1CellId(minRow, minCol);
+      const end = getA1CellId(maxRow, maxCol);
+      setFormulaRangeText(start === end ? start : `${start}:${end}`);
+    }
+  }, [colIndexById, formulaTargetCell, isFormulaMode, rowIndexById, selectedRange]);
+
+  useEffect(() => {
+    if (!isFormulaMode || !formulaTargetCell || !formulaRangeText) return;
+    setRawFormulaString((prev) => {
+      if (!prev.startsWith('=')) return prev;
+      const openParen = prev.lastIndexOf('(');
+      if (openParen === -1) return prev;
+      const beforeArgs = prev.slice(0, openParen + 1);
+      const afterArgs = prev.slice(openParen + 1);
+      const closeParen = afterArgs.indexOf(')');
+      const args = closeParen === -1 ? afterArgs : afterArgs.slice(0, closeParen);
+      const suffix = closeParen === -1 ? '' : afterArgs.slice(closeParen);
+      const trimmedArgs = args.replace(/\s+$/g, '');
+      const lastChar = trimmedArgs.slice(-1);
+      const hasComma = trimmedArgs.includes(',');
+
+      if (trimmedArgs === '' || lastChar === '(') {
+        const next = `${beforeArgs}${formulaRangeText}${suffix}`;
+        return next === prev ? prev : next;
+      }
+
+      if (lastChar === ',') {
+        const next = `${beforeArgs}${trimmedArgs}${formulaRangeText}${suffix}`;
+        return next === prev ? prev : next;
+      }
+
+      if (hasComma) {
+        const next = `${beforeArgs}${trimmedArgs},${formulaRangeText}${suffix}`;
+        return next === prev ? prev : next;
+      }
+
+      const replaced = trimmedArgs.replace(/[A-Z]+[0-9]+(?::[A-Z]+[0-9]+)?$/, formulaRangeText);
+      const next = `${beforeArgs}${replaced}${suffix}`;
+      return next === prev ? prev : next;
+    });
+  }, [formulaRangeText, formulaTargetCell, isFormulaMode]);
+
+  const handleGridKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl?.closest('.column-rename-input')) return;
+
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'z') {
+          e.preventDefault();
+          e.stopPropagation();
+          onUndo?.();
+          return;
+        }
+        if (key === 'y') {
+          e.preventDefault();
+          e.stopPropagation();
+          onRedo?.();
+          return;
+        }
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        e.stopPropagation();
+        onRedo?.();
+        return;
+      }
+
+      ensureSelection();
+      const key = e.key;
+      const isNavigationKey = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Tab'].includes(key);
+      const isPrintableKey = key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
+      const isEditingCell = !!activeEl?.closest('.spreadsheet-cell input');
+      const isDeleteKey = key === 'Backspace' || key === 'Delete';
+      if (isEditingCell) return;
+      if (!isNavigationKey && !isPrintableKey && key !== 'F2' && !isDeleteKey) return;
+
+      if (key === 'F2' && !isEditingCell) {
+        e.preventDefault();
+        e.stopPropagation();
+        startEditAtSelection();
+        return;
+      }
+
+      if (isPrintableKey) {
+        if (isEditingCell) return;
+        e.preventDefault();
+        e.stopPropagation();
+        startEditAtSelection(key);
+        return;
+      }
+
+      if (isDeleteKey && !isEditingCell) {
+        e.preventDefault();
+        e.stopPropagation();
+        startEditAtSelection('');
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (isEditingCell) {
+        (activeEl as HTMLInputElement).blur();
+      }
+
+      const currentRowIndex =
+        selectedCell?.rowId != null ? rowIndexById.get(selectedCell.rowId) ?? 0 : 0;
+      const currentColIndex =
+        selectedCell?.colId != null ? colIndexById.get(selectedCell.colId) ?? 0 : 0;
+
+      let nextRow = currentRowIndex;
+      let nextCol = currentColIndex;
+      const requestEdit = false;
+
+      switch (key) {
+        case 'ArrowUp':
+          nextRow = currentRowIndex - 1;
+          break;
+        case 'ArrowDown':
+          nextRow = currentRowIndex + 1;
+          break;
+        case 'ArrowLeft':
+          nextCol = currentColIndex - 1;
+          break;
+        case 'ArrowRight':
+          nextCol = currentColIndex + 1;
+          break;
+        case 'Enter':
+          nextRow = currentRowIndex + (e.shiftKey ? -1 : 1);
+          break;
+        case 'Tab':
+          nextCol = currentColIndex + (e.shiftKey ? -1 : 1);
+          break;
+      }
+
+      void navigateToCell(nextRow, nextCol, requestEdit);
+    },
+    [colIndexById, isFormulaMode, navigateToCell, onRedo, onUndo, rowIndexById, selectedCell?.colId, selectedCell?.rowId, startEditAtSelection],
+  );
+
+  useEffect(() => {
+    if (!openColumnMenuId) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (target.closest('.column-menu') || target.closest('.column-menu-trigger')) return;
+      setOpenColumnMenuId(null);
+      setConfirmColumnDeleteId(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setOpenColumnMenuId(null);
+      setConfirmColumnDeleteId(null);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [openColumnMenuId]);
+
+  const columnIndexToLetters = useCallback((index: number) => {
+    let n = index + 1;
+    let out = '';
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      out = String.fromCharCode(65 + rem) + out;
+      n = Math.floor((n - 1) / 26);
+    }
+    return out;
+  }, []);
+
+  const makeRowId = useCallback(
+    () => `row_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    [],
+  );
+
+  const getUniqueColumnName = useCallback((proposed: string, used: Set<string>) => {
+    const base = proposed.trim() || 'Column';
+    if (!used.has(base)) {
+      used.add(base);
+      return base;
+    }
+    let i = 2;
+    while (used.has(`${base} ${i}`)) i += 1;
+    const name = `${base} ${i}`;
+    used.add(name);
+    return name;
+  }, []);
+
+  const insertColumnAfter = useCallback(
+    (afterIndex: number, name?: string) => {
+      if (!table) return;
+      const cols = table.columns || [];
+      const used = new Set(cols.map((c) => c.name));
+      const uniqueName = getUniqueColumnName(name || `Column ${cols.length + 1}`, used);
+      const base = createColumnSchema(uniqueName, 'string');
+      const nextCol: ColumnSchema = { ...base, name: uniqueName };
+      const insertAt = Math.min(cols.length, Math.max(0, afterIndex + 1));
+      const nextCols = [...cols.slice(0, insertAt), nextCol, ...cols.slice(insertAt)];
+
+      updateData(table.id, () => ({
+        columns: nextCols,
+        cols: nextCols.length,
+        version: (table.version || 1) + 1,
+      }));
+    },
+    [getUniqueColumnName, table, updateData],
+  );
+
+  const startColumnRename = useCallback((colId: string, currentName: string) => {
+    setEditingColumnId(colId);
+    setEditingColumnName(currentName);
+    setOpenColumnMenuId(null);
+    setConfirmColumnDeleteId(null);
+  }, []);
+
+  const commitColumnRename = useCallback(() => {
+    if (!editingColumnId) return;
+    const col = columns.find((c) => c.id === editingColumnId);
+    const nextName = editingColumnName.trim() || col?.name || '';
+    if (nextName && col && nextName !== col.name) {
+      updateColumnSchema(tableId, col.id, { name: nextName });
+    }
+    setEditingColumnId(null);
+    setEditingColumnName('');
+  }, [columns, editingColumnId, editingColumnName, tableId, updateColumnSchema]);
+
+  const cancelColumnRename = useCallback(() => {
+    setEditingColumnId(null);
+    setEditingColumnName('');
+  }, []);
+
+  const parseClipboardMatrix = useCallback((text: string) => {
+    const rawLines = text.replace(/\r/g, '').split('\n');
+    while (rawLines.length && rawLines[rawLines.length - 1].trim() === '') rawLines.pop();
+    const rows = rawLines.map((line) => line.split('\t'));
+    const trimmedRows = rows.map((row) => {
+      let end = row.length;
+      while (end > 0 && row[end - 1].trim() === '') end -= 1;
+      return row.slice(0, Math.max(end, 1));
+    });
+    const maxCols = trimmedRows.reduce((max, row) => Math.max(max, row.length), 0);
+    return trimmedRows.map((row) => {
+      const next = row.slice();
+      while (next.length < maxCols) next.push('');
+      return next;
+    });
+  }, []);
+
+  const isNumericLike = useCallback((value: string) => /^-?\d+(\.\d+)?$/.test(value.trim()), []);
+
+  const looksLikeHeaderRow = useCallback((row: string[], restRows: string[][]) => {
+    if (row.length < 2 || restRows.length === 0) return false;
+    const nonEmpty = row.filter((v) => v.trim() !== '');
+    if (nonEmpty.length < 2) return false;
+    const numericCount = nonEmpty.filter((v) => isNumericLike(v)).length;
+    return numericCount / nonEmpty.length <= 0.2;
+  }, [isNumericLike]);
+
+  const parseCellValue = useCallback((value: string) => {
+    const trimmed = value.trim();
+    if (trimmed === '') return '';
+    if (isNumericLike(trimmed)) return Number(trimmed);
+    return value;
+  }, [isNumericLike]);
+
+  const applyPaste = useCallback(
+    (startRow: number, startCol: number, text: string) => {
+      const matrix = parseClipboardMatrix(text);
+      if (matrix.length === 0 || !table) return;
+      onRecordUndo?.();
+
+      const headerDetected = startRow === 0 && looksLikeHeaderRow(matrix[0], matrix.slice(1));
+      const headerRow = headerDetected ? matrix[0] : [];
+      const rawDataRows = headerDetected ? matrix.slice(1) : matrix;
+      const dataRows =
+        headerDetected && rawDataRows.length > 0 && rawDataRows[0].every((v) => v.trim() === '')
+          ? rawDataRows.slice(1)
+          : rawDataRows;
+      if (dataRows.length === 0 && headerRow.length === 0) return;
+
+      let dataStartRow = startRow + (headerDetected ? 1 : 0);
+      if (headerDetected && startRow === 0 && dataStartRow === 1) {
+        const existingFirstRow = table.rowData?.[0];
+        const isExistingFirstRowEmpty = existingFirstRow
+          ? !Object.values(existingFirstRow.values || {}).some((val) => {
+              if (val === null || val === undefined) return false;
+              if (typeof val === 'string') return val.trim() !== '';
+              return true;
+            })
+          : false;
+        if (isExistingFirstRowEmpty) {
+          dataStartRow = 0;
+        }
+      }
+      const requiredCols = startCol + (headerDetected ? headerRow.length : Math.max(...matrix.map((r) => r.length)));
+      const requiredRows = dataStartRow + dataRows.length;
+
+      const nextColumns = [...(table.columns || [])];
+      const headerRangeEnd = headerDetected ? startCol + headerRow.length : startCol;
+      const usedNames = new Set(
+        nextColumns
+          .filter((_, idx) => idx < startCol || idx >= headerRangeEnd)
+          .map((c) => c.name),
+      );
+
+      while (nextColumns.length < requiredCols) {
+        const headerIndex = nextColumns.length - startCol;
+        const headerName =
+          headerDetected && headerIndex >= 0 && headerIndex < headerRow.length ? headerRow[headerIndex] : '';
+        const name = getUniqueColumnName(headerName || `Column ${nextColumns.length + 1}`, usedNames);
+        const base = createColumnSchema(name, 'string');
+        nextColumns.push({ ...base, name });
+      }
+
+      if (headerDetected) {
+        const headerUsedNames = new Set(
+          nextColumns
+            .filter((_, idx) => idx < startCol || idx >= startCol + headerRow.length)
+            .map((c) => c.name),
+        );
+        headerRow.forEach((raw, idx) => {
+          const colIndex = startCol + idx;
+          const col = nextColumns[colIndex];
+          if (!col) return;
+          const base = raw.trim() || `Column ${colIndex + 1}`;
+          let nextName = base;
+          if (col.name !== base) {
+            let i = 2;
+            while (headerUsedNames.has(nextName)) {
+              nextName = `${base} ${i}`;
+              i += 1;
+            }
+          }
+          headerUsedNames.add(nextName);
+          nextColumns[colIndex] = { ...col, name: nextName };
+        });
+      }
+
+      const nextRows = [...(table.rowData || [])];
+      while (nextRows.length < requiredRows) {
+        nextRows.push({ id: makeRowId(), values: {} });
+      }
+
+      const nextCells = { ...(table.cells || {}) };
+      dataRows.forEach((rowVals, rOffset) => {
+        const rowIndex = dataStartRow + rOffset;
+        const row = nextRows[rowIndex];
+        if (!row) return;
+        const nextValues = { ...row.values };
+        rowVals.forEach((val, cOffset) => {
+          const colIndex = startCol + cOffset;
+          const colId = nextColumns[colIndex]?.id;
+          if (!colId) return;
+          const parsed = parseCellValue(val);
+          nextValues[colId] = parsed;
+
+          const colLetters = columnIndexToLetters(colIndex);
+          const cellKey = `${colLetters}${rowIndex + 1}`;
+          nextCells[cellKey] = { value: parsed } as any;
+        });
+        nextRows[rowIndex] = { ...row, values: nextValues };
+      });
+
+      updateData(table.id, () => ({
+        columns: nextColumns,
+        cols: nextColumns.length,
+        rowData: nextRows,
+        rows: nextRows.length,
+        cells: nextCells,
+        version: (table.version || 1) + 1,
+      }));
+    },
+    [
+      onRecordUndo,
+      columnIndexToLetters,
+      getUniqueColumnName,
+      looksLikeHeaderRow,
+      makeRowId,
+      parseCellValue,
+      parseClipboardMatrix,
+      table,
+      updateData,
+    ],
+  );
+
+  const handleGridPaste = useCallback(
+    (e: React.ClipboardEvent<HTMLDivElement>) => {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl?.closest('.spreadsheet-cell input') || activeEl?.closest('.column-rename-input')) return;
+      const rowIndex = selectedCell?.rowId ? rowIndexById.get(selectedCell.rowId) ?? 0 : 0;
+      const colIndex = selectedCell?.colId ? colIndexById.get(selectedCell.colId) ?? 0 : 0;
+      const internal = e.clipboardData.getData('application/x-letters-cells');
+      if (internal) {
+        e.preventDefault();
+        try {
+          const payload = JSON.parse(internal);
+          if (payload && Array.isArray(payload.cells)) {
+            void applyClipboardPaste(rowIndex, colIndex, payload);
+            return;
+          }
+        } catch {
+          // fall through to text paste
+        }
+      }
+      const text = e.clipboardData.getData('text');
+      if (!text) return;
+      e.preventDefault();
+      void applyPaste(rowIndex, colIndex, text);
+    },
+    [applyClipboardPaste, applyPaste, colIndexById, rowIndexById, selectedCell?.colId, selectedCell?.rowId],
+  );
+
+  const startFillDrag = useCallback(
+    (row: number, col: number) => {
+      const bounds = getSelectionBounds();
+      fillBaseRef.current =
+        bounds ?? { minRow: row, maxRow: row, minCol: col, maxCol: col };
+      fillTargetRef.current = { row, col };
+      isFillDraggingRef.current = true;
+      setIsFillDragging(true);
+    },
+    [getSelectionBounds, setIsFillDragging],
+  );
+
+
+  const performColumnDelete = useCallback(
+    (columnId: string) => {
+      if (!table) return;
+      const cols = table.columns || [];
+      if (cols.length <= 1) return;
+      const colIndex = cols.findIndex((c) => c.id === columnId);
+      if (colIndex === -1) return;
+
+      const nextCols = cols.filter((c) => c.id !== columnId);
+      const nextRowData = (table.rowData || []).map((row) => {
+        const { [columnId]: _removed, ...rest } = row.values || {};
+        return { ...row, values: rest };
+      });
+
+      const nextCells = { ...(table.cells || {}) };
+      const colLetters = columnIndexToLetters(colIndex);
+      const colRegex = new RegExp(`^${colLetters}\\d+$`);
+      Object.keys(nextCells).forEach((key) => {
+        if (colRegex.test(key)) {
+          delete (nextCells as any)[key];
+        }
+      });
+
+      updateData(table.id, () => ({
+        columns: nextCols,
+        cols: nextCols.length,
+        rowData: nextRowData,
+        cells: nextCells,
+        version: (table.version || 1) + 1,
+      }));
+    },
+    [columnIndexToLetters, table, updateData],
+  );
+
+  const focusRowStart = useCallback(
+    (rowId: string) => {
+      const colId = getColId(0);
+      if (!colId) return;
+      const key = `${rowId}:${colId}`;
+      setSelectedCell({ rowId, colId });
+      setAnchorCell({ rowId, colId });
+      setSelectedRange(new Set([key]));
+    },
+    [getColId],
+  );
+
+  const scheduleRowDelete = useCallback(
+    (rowId: string, rowIndex: number) => {
+      if (rowCount <= 1) return;
+      if (pendingDeleteTimers.current.has(rowId)) return;
+
+      setDeletingRowIds((prev) => {
+        const next = new Set(prev);
+        next.add(rowId);
+        return next;
+      });
+
+      const nextRowIdx = Math.max(0, Math.min(rowCount - 2, rowIndex));
+      const nextRowId = getRowId(nextRowIdx);
+      const nextColId = getColId(0);
+      if (nextRowId && nextColId) {
+        const key = `${nextRowId}:${nextColId}`;
+        setSelectedCell({ rowId: nextRowId, colId: nextColId });
+        setAnchorCell({ rowId: nextRowId, colId: nextColId });
+        setSelectedRange(new Set([key]));
+        setPendingEditValue(undefined);
+        setPendingEditKey(key);
+      }
+
+      const timer = window.setTimeout(() => {
+        deleteRow(tableId, rowId);
+        setDeletingRowIds((prev) => {
+          const next = new Set(prev);
+          next.delete(rowId);
+          return next;
+        });
+        pendingDeleteTimers.current.delete(rowId);
+      }, 140);
+
+      pendingDeleteTimers.current.set(rowId, timer);
+    },
+    [deleteRow, getColId, getRowId, rowCount, tableId],
+  );
+
+  useEffect(() => {
+    return () => {
+      pendingDeleteTimers.current.forEach((timer) => window.clearTimeout(timer));
+      pendingDeleteTimers.current.clear();
+    };
+  }, []);
+
+  let totalHeight = headerHeight;
+  for (let r = 0; r < rowCount; r++) totalHeight += getRowHeight(r);
+
+  let totalWidth = 0;
+  for (let c = 0; c < colCount; c++) totalWidth += getColumnWidth(c);
+
+  const startColumnResize = useCallback(
+    (col: number, startX: number) => {
+      const startWidth = getColumnWidth(col);
+      onRecordUndo?.();
+
+      const onMove = (e: MouseEvent) => {
+        const delta = e.clientX - startX;
+        const next = Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, startWidth + delta));
+        setColumnWidth(col, next);
+      };
+
+      const onUp = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+      };
+
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    },
+    [getColumnWidth, onRecordUndo, setColumnWidth],
+  );
+
+    const autoFitColumn = useCallback(
+      (col: number) => {
+        const fontSize = 14;
+        const fontFamily = 'Segoe UI, -apple-system, BlinkMacSystemFont, Arial, sans-serif';
+        const padding = 20;
+
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.font = `${fontSize}px ${fontFamily}`;
+
+      let max = Math.max(
+        ctx.measureText(columns[col]?.name || '').width,
+        ctx.measureText(columns[col]?.type || '').width,
+      );
+
+      for (let r = 0; r < rowCount; r++) {
+        const rowId = getRowId(r);
+        const colId = getColId(col);
+        if (!rowId || !colId) continue;
+        const raw = rowsData[r]?.values?.[colId];
+        const text = raw === null || raw === undefined ? '' : String(raw);
+        if (!text) continue;
+        max = Math.max(max, ctx.measureText(text).width);
+      }
+
+        const next = Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.ceil(max + padding)));
+        const current = getColumnWidth(col);
+        if (next > current) {
+          onRecordUndo?.();
+          setColumnWidth(col, next);
+        }
+      },
+      [columns, rowCount, rowsData, getRowId, getColId, getColumnWidth, onRecordUndo, setColumnWidth],
+    );
+
+  const startRowResize = useCallback(
+    (row: number, startY: number) => {
+      const startHeight = getRowHeight(row);
+      onRecordUndo?.();
+
+      const onMove = (e: MouseEvent) => {
+        const delta = e.clientY - startY;
+        const next = Math.max(MIN_ROW_HEIGHT, Math.min(MAX_ROW_HEIGHT, startHeight + delta));
+        setRowHeight(row, next);
+      };
+
+      const onUp = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+      };
+
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    },
+    [getRowHeight, onRecordUndo, setRowHeight],
+  );
+
+  const measureWrappedHeight = useCallback((text: string, pxWidth: number, fontSize = 14) => {
+    const fontFamily = 'Segoe UI, -apple-system, BlinkMacSystemFont, Arial, sans-serif';
+    const paddingX = 12;
+    const paddingY = 8;
+    const lineHeight = Math.round(fontSize * 1.25);
+    const available = Math.max(20, pxWidth - paddingX);
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return DEFAULT_ROW_HEIGHT;
+    ctx.font = `${fontSize}px ${fontFamily}`;
+
+    const paragraphs = text.split('\n');
+    let lines = 1;
+
+    const flushWord = (current: string, nextWord: string): { nextCurrent: string; addedLines: number } => {
+      const candidate = current ? `${current} ${nextWord}` : nextWord;
+      const width = ctx.measureText(candidate).width;
+      if (width <= available) return { nextCurrent: candidate, addedLines: 0 };
+
+      if (!current) {
+        let remaining = nextWord;
+        let added = 0;
+        while (remaining.length > 0) {
+          let cut = remaining.length;
+          while (cut > 1 && ctx.measureText(remaining.slice(0, cut)).width > available) {
+            cut--;
+          }
+          remaining = remaining.slice(cut);
+          if (remaining.length > 0) added++;
+        }
+        return { nextCurrent: '', addedLines: added };
+      }
+
+      return { nextCurrent: nextWord, addedLines: 1 };
+    };
+
+    for (let p = 0; p < paragraphs.length; p++) {
+      const words = paragraphs[p].split(/\s+/g).filter(Boolean);
+      let current = '';
+      for (const word of words) {
+        const { nextCurrent, addedLines } = flushWord(current, word);
+        lines += addedLines;
+        current = nextCurrent;
+      }
+      if (p < paragraphs.length - 1) lines++;
+    }
+
+    const required = lines * lineHeight + paddingY;
+    return Math.max(DEFAULT_ROW_HEIGHT, Math.min(MAX_ROW_HEIGHT, required));
+  }, []);
+
+  const autoFitRow = useCallback(
+    (row: number) => {
+      let maxHeight = DEFAULT_ROW_HEIGHT;
+      for (let c = 0; c < colCount; c++) {
+        const colId = getColId(c);
+        if (!colId) continue;
+        const value = rowsData[row]?.values?.[colId];
+        const text = value === null || value === undefined ? '' : String(value);
+        if (!text) continue;
+        const hasNewline = text.includes('\n');
+        if (!hasNewline) continue;
+        maxHeight = Math.max(maxHeight, measureWrappedHeight(text, getColumnWidth(c), 14));
+      }
+      const current = getRowHeight(row);
+      if (maxHeight > current) {
+        onRecordUndo?.();
+        setRowHeight(row, maxHeight);
+      }
+    },
+    [colCount, getColId, rowsData, measureWrappedHeight, getColumnWidth, getRowHeight, onRecordUndo, setRowHeight],
+  );
+
+  // Inferred column types (system-owned) with confidence and deviation warnings
+  type InferredType = 'number' | 'percentage' | 'date' | 'boolean' | 'text' | 'mixed' | 'unknown';
+
+  const isValidDateParts = (year: number, month: number, day: number) => {
+    if (month < 1 || month > 12) return false;
+    if (day < 1 || day > 31) return false;
+    const fullYear = year < 100 ? 2000 + year : year;
+    const daysInMonth = new Date(fullYear, month, 0).getDate();
+    return day <= daysInMonth;
+  };
+
+  const getSlashDateStatus = (raw: string) => {
+    const match = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/.exec(raw);
+    if (!match) return { isValid: false, isAmbiguous: false };
+    const part1 = Number(match[1]);
+    const part2 = Number(match[2]);
+    const year = Number(match[3]);
+    if (!Number.isFinite(part1) || !Number.isFinite(part2) || !Number.isFinite(year)) {
+      return { isValid: false, isAmbiguous: false };
+    }
+    const ddMmValid = isValidDateParts(year, part2, part1);
+    const mmDdValid = isValidDateParts(year, part1, part2);
+    return { isValid: ddMmValid || mmDdValid, isAmbiguous: ddMmValid && mmDdValid };
+  };
+
+  const isDateLikeValue = (raw: string) => {
+    const slashStatus = getSlashDateStatus(raw);
+    if (slashStatus.isValid) return true;
+    const isoDate = /^\d{4}-\d{2}-\d{2}$/.test(raw);
+    const isoDateTime = /^\d{4}-\d{2}-\d{2}[tT ]\d{2}:\d{2}(:\d{2})?(\.\d+)?([zZ]|[+-]\d{2}:\d{2})?$/.test(raw);
+    if (!isoDate && !isoDateTime) return false;
+    const d = new Date(raw);
+    return !Number.isNaN(d.getTime());
+  };
+
+  const classifyValue = (val: any): InferredType | 'empty' => {
+    if (val === null || val === undefined || (typeof val === 'string' && val.trim() === '')) return 'empty';
+    if (typeof val === 'number' && Number.isFinite(val)) return 'number';
+    if (typeof val === 'boolean') return 'boolean';
+    const str = String(val).trim();
+    if (str === '') return 'empty';
+    if (str.includes('%')) return 'percentage';
+    // number-like
+    const num = Number(str);
+    if (!Number.isNaN(num) && Number.isFinite(num)) return 'number';
+    // boolean-like
+    if (['true', 'false', 'yes', 'no', '0', '1'].includes(str.toLowerCase())) return 'boolean';
+    // date-like
+    if (isDateLikeValue(str)) return 'date';
+    return 'text';
+  };
+
+  const inferredTypes = useMemo(() => {
+    const map = new Map<string, { type: InferredType; confidence: number }>();
+    columns.forEach((col) => {
+      const colId = col.id;
+      const counts: Record<InferredType, number> = { number: 0, percentage: 0, date: 0, boolean: 0, text: 0, mixed: 0, unknown: 0 };
+      let total = 0;
+      let datePatternTotal = 0;
+      let datePatternMatches = 0;
+      rowsData.forEach((row) => {
+        const v = row.values?.[colId];
+        const cls = classifyValue(v);
+        if (cls === 'empty') return;
+        total += 1;
+        counts[cls as InferredType] = (counts[cls as InferredType] || 0) + 1;
+        const raw = String(v ?? '').trim();
+        if (raw !== '') {
+          datePatternTotal += 1;
+          if (isDateLikeValue(raw)) {
+            datePatternMatches += 1;
+          }
+        }
+      });
+      if (total === 0) {
+        map.set(colId, { type: 'unknown', confidence: 0 });
+        return;
+      }
+      // pick majority, require >60% to avoid flip from single outlier
+      const entries = Object.entries(counts) as [InferredType, number][];
+      entries.sort((a, b) => b[1] - a[1]);
+      const [bestType, bestCount] = entries[0];
+      const confidence = bestCount / total;
+      let type: InferredType = confidence >= 0.6 ? bestType : 'mixed';
+      let finalConfidence = confidence;
+      if (datePatternTotal > 0) {
+        const patternRatio = datePatternMatches / datePatternTotal;
+        if (patternRatio >= 0.6) {
+          type = 'date';
+          finalConfidence = patternRatio;
+        }
+      }
+      map.set(colId, { type, confidence: finalConfidence });
+    });
+    return map;
+  }, [columns, rowsData]);
+
+  const validationWarnings = useMemo(() => {
+    const map = new Map<string, string[]>();
+    const addWarn = (rowId: string, colId: string, msg: string) => {
+      const key = `${rowId}:${colId}`;
+      const arr = map.get(key) || [];
+      arr.push(msg);
+      map.set(key, arr);
+    };
+
+    columns.forEach((col) => {
+      const colId = col.id;
+      const inferred = inferredTypes.get(colId);
+      const inferredType = inferred?.type || 'unknown';
+      const conf = inferred?.confidence || 0;
+      rowsData.forEach((row) => {
+        const rowId = row.id;
+        const val = row.values?.[colId];
+        const cls = classifyValue(val);
+        const isMissing = cls === 'empty';
+        if (isMissing) {
+          addWarn(rowId, colId, 'Missing value');
+          return;
+        }
+        if (inferredType === 'unknown' || inferredType === 'mixed') return;
+        if (cls !== inferredType) {
+          if (inferredType === 'date') {
+            const raw = String(val ?? '').trim();
+            if (!isDateLikeValue(raw)) {
+              addWarn(rowId, colId, `Value deviates from inferred date (conf ${(conf * 100).toFixed(0)}%)`);
+            }
+          } else {
+            addWarn(rowId, colId, `Value deviates from inferred ${inferredType} (conf ${(conf * 100).toFixed(0)}%)`);
+          }
+        }
+      });
+    });
+
+    return map;
+  }, [columns, rowsData, inferredTypes]);
+
+  return (
+    <div
+      className="spreadsheet-grid-wrapper"
+      ref={gridRef}
+      tabIndex={0}
+      onFocus={ensureSelection}
+      onCopy={(e) => {
+        const payload = captureClipboard();
+        if (!payload) return;
+        clipboardRef.current = payload;
+        const textRows = payload.cells.map((row) =>
+          row
+            .map((cell) => {
+              if (cell.formula) return cell.formula;
+              const val = cell.value ?? '';
+              return typeof val === 'string' ? val : String(val);
+            })
+            .join('\t'),
+        );
+        e.clipboardData.setData('text/plain', textRows.join('\n'));
+        e.clipboardData.setData('application/x-letters-cells', JSON.stringify(payload));
+        e.preventDefault();
+      }}
+      onMouseDown={(e) => {
+        const target = e.target as HTMLElement;
+        if (target.closest('.qs-chart-overlay')) return;
+        if (!target.closest('.spreadsheet-cell input') && gridRef.current) {
+          gridRef.current.focus();
+        }
+        onBackgroundPointerDown?.();
+      }}
+      onKeyDown={handleGridKeyDown}
+      onPaste={handleGridPaste}
+      style={{
+        width: "100%",
+        height: "100%",
+        overflow: "auto",
+        background: "#fff",
+        position: "relative",
+      }}
+    >
+      <div
+        className="spreadsheet-grid"
+        style={{
+          position: "relative",
+          height: `${totalHeight}px`,
+          width: `${totalWidth + HEADER_WIDTH}px`,
+        }}
+      >
+        {/* Header row (corner + column headers) */}
+        <div
+          style={{
+            position: "sticky",
+            top: 0,
+            height: headerHeight + LETTER_HEADER_HEIGHT,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "stretch",
+            zIndex: 30,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "stretch", height: LETTER_HEADER_HEIGHT }}>
+            <div
+              className="spreadsheet-corner-cell"
+              style={{
+                position: "sticky",
+                left: 0,
+                width: HEADER_WIDTH,
+                height: LETTER_HEADER_HEIGHT,
+                backgroundColor: "#f3f4f6",
+                border: "1px solid #e5e7eb",
+                borderRight: "2px solid #d1d5db",
+                flex: "0 0 auto",
+                zIndex: 40,
+              }}
+            />
+            <div style={{ display: "flex", alignItems: "stretch" }}>
+              {Array.from({ length: colCount }).map((_, idx) => {
+                const col = idx;
+                return (
+                  <div
+                    key={`letter-${col}`}
+                    role="columnheader"
+                    aria-label={`Column ${colToLetter(col)}`}
+                    style={{
+                      width: getColumnWidth(col),
+                      height: LETTER_HEADER_HEIGHT,
+                      minWidth: getColumnWidth(col),
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      fontWeight: 600,
+                      fontSize: 11,
+                      backgroundColor: "#f3f4f6",
+                      border: "1px solid #e5e7eb",
+                      borderBottom: "1px solid #e5e7eb",
+                      userSelect: "none",
+                      boxSizing: "border-box",
+                      color: "#374151",
+                    }}
+                  >
+                    {colToLetter(col)}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "stretch", height: headerHeight }}>
+            <div
+              className="spreadsheet-corner-cell"
+              style={{
+                position: "sticky",
+                left: 0,
+                width: HEADER_WIDTH,
+                height: headerHeight,
+                backgroundColor: "#f9fafb",
+                border: "1px solid #e5e7eb",
+                borderRight: "2px solid #d1d5db",
+                borderBottom: "2px solid #d1d5db",
+                flex: "0 0 auto",
+                zIndex: 40,
+              }}
+            />
+            <div style={{ display: "flex", alignItems: "stretch" }}>
+              {Array.from({ length: colCount }).map((_, idx) => {
+                const col = idx;
+                const colId = getColId(col);
+                const colSchema = columns[col] as ColumnSchema | undefined;
+                const colName = colSchema?.name || `Col ${col + 1}`;
+                const inferred = colSchema ? inferredTypes.get(colSchema.id) : undefined;
+                const hoverLabel =
+                  inferred && inferred.type !== 'unknown'
+                    ? `Mostly: ${inferred.type} (conf ${(inferred.confidence * 100).toFixed(0)}%)`
+                    : 'Type will be inferred';
+                const isMenuOpen = !!colId && openColumnMenuId === colId;
+                const isConfirming = !!colId && confirmColumnDeleteId === colId;
+                const isEditing = !!colId && editingColumnId === colId;
+                const isSelected = !!colId && selectedColumnId === colId;
+
+                return (
+                  <div
+                    key={colId || col}
+                    className={`spreadsheet-column-header${isSelected ? ' is-selected' : ''}${isEditing ? ' is-editing' : ''}`}
+                    tabIndex={-1}
+                    onClick={() => {
+                      if (colId) setSelectedColumnId(colId);
+                    }}
+                    onFocus={() => {
+                      if (colId) setSelectedColumnId(colId);
+                    }}
+                    onDoubleClick={() => {
+                      if (colId) startColumnRename(colId, colName);
+                    }}
+                    style={{
+                      width: getColumnWidth(col),
+                      height: headerHeight,
+                      minWidth: getColumnWidth(col),
+                      display: "flex",
+                      alignItems: "flex-start",
+                      justifyContent: "space-between",
+                      fontWeight: 600,
+                      fontSize: 12,
+                      backgroundColor: "#f9fafb",
+                      border: "1px solid #e5e7eb",
+                      borderBottom: "2px solid #d1d5db",
+                      cursor: "default",
+                      userSelect: "none",
+                      position: "relative",
+                      padding: '6px 24px 6px 8px',
+                      boxSizing: 'border-box',
+                      overflow: "hidden",
+                    }}
+                  >
+                    {isEditing ? (
+                      <input
+                        className="column-rename-input"
+                        value={editingColumnName}
+                        onChange={(e) => setEditingColumnName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            commitColumnRename();
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            cancelColumnRename();
+                          }
+                        }}
+                        onBlur={commitColumnRename}
+                        autoFocus
+                        tabIndex={-1}
+                      />
+                    ) : (
+                      <span className="column-title">{colName}</span>
+                    )}
+                    <span className="column-hint" aria-hidden="true">
+                      {hoverLabel}
+                    </span>
+                    {colId && (
+                      <div className={`column-menu-anchor${isMenuOpen ? ' is-open' : ''}`}>
+                        <button
+                          type="button"
+                          className="column-menu-trigger"
+                          aria-label="Column options"
+                          aria-haspopup="menu"
+                          aria-expanded={isMenuOpen}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenColumnMenuId((prev) => (prev === colId ? null : colId));
+                            setConfirmColumnDeleteId(null);
+                          }}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                          }}
+                          tabIndex={-1}
+                        >
+                          ...
+                        </button>
+                        <div className={`column-menu${isMenuOpen ? ' is-open' : ''}`} role="menu">
+                          <button
+                            type="button"
+                            className="column-menu-item"
+                            role="menuitem"
+                            onClick={() => startColumnRename(colId, colName)}
+                            tabIndex={-1}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                            }}
+                          >
+                            Rename column
+                          </button>
+                          <button
+                            type="button"
+                            className="column-menu-item"
+                            role="menuitem"
+                            onClick={() => {
+                              insertColumnAfter(col);
+                              setOpenColumnMenuId(null);
+                              setConfirmColumnDeleteId(null);
+                            }}
+                            tabIndex={-1}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                            }}
+                          >
+                            Add column
+                          </button>
+                          <button
+                            type="button"
+                            className="column-menu-item"
+                            role="menuitem"
+                            onClick={() => {
+                              if (!isConfirming) {
+                                setConfirmColumnDeleteId(colId);
+                                return;
+                              }
+                              performColumnDelete(colId);
+                              setOpenColumnMenuId(null);
+                              setConfirmColumnDeleteId(null);
+                            }}
+                            disabled={columns.length <= 1}
+                            tabIndex={-1}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                            }}
+                          >
+                            {isConfirming ? 'Confirm delete' : 'Delete column'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    <div
+                      className="spreadsheet-col-resize-handle"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        startColumnResize(col, e.clientX);
+                      }}
+                      onDoubleClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        autoFitColumn(col);
+                      }}
+                      title="Drag to resize. Double-click to auto-fit."
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          <div
+            className="spreadsheet-header-resize-handle"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              startHeaderResize(e.clientY);
+            }}
+          />
+        </div>
+
+        {chartObjects?.map((ch) => (
+          <QuantumSheetChartObject
+            key={ch.id}
+            placement={ch}
+            isSelected={selectedChartId === ch.id}
+            onSelect={(id) => onSelectChart?.(id)}
+            onChange={(next) => onChangeChart?.(next)}
+            onCommit={(next) => onCommitChart?.(next)}
+            onDelete={(id) => onDeleteChart?.(id)}
+            chartConfig={getChartConfig?.(ch.chartId)}
+            onUpdateChart={onUpdateChart}
+          />
+        ))}
+
+        {/* Rows */}
+        <div
+          style={{
+            paddingTop: `${Array.from({ length: visibleRange.startRow }).reduce(
+              (acc, _, r) => acc + getRowHeight(r),
+              0,
+            )}px`,
+          }}
+        >
+          {Array.from({ length: Math.max(0, visibleRange.endRow - visibleRange.startRow + 1) }).map((_, idx) => {
+            const row = visibleRange.startRow + idx;
+            const rowId = getRowId(row);
+            const rowKey = rowId || `row-${row}`;
+            const rowActive = !!rowId && selectedRowIds.has(rowId);
+
+            return (
+                <div
+                  key={rowKey}
+                  className={`spreadsheet-row${recentRowId === rowId ? ' row-enter' : ''}${rowId && deletingRowIds.has(rowId) ? ' row-leave' : ''}${rowActive ? ' is-active' : ''}`}
+                  style={{ display: "flex" }}
+                >
+                  {/* Row Header */}
+                  <div
+                    className={`spreadsheet-row-header${headerRowEnabled && row === 0 ? ' is-header-row' : ''}`}
+                    style={{
+                      position: "sticky",
+                      left: 0,
+                      width: HEADER_WIDTH,
+                      height: getRowHeight(row),
+                      minWidth: HEADER_WIDTH,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      fontWeight: 600,
+                      fontSize: 12,
+                      backgroundColor: "#f9fafb",
+                      border: "1px solid #e5e7eb",
+                      borderRight: "2px solid #d1d5db",
+                      cursor: "pointer",
+                      userSelect: "none",
+                      zIndex: 10,
+                      boxSizing: "border-box",
+                      position: "sticky",
+                      overflow: "visible",
+                    }}
+                  >
+                    {row + 1}
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (rowId) {
+                          scheduleRowDelete(rowId, row);
+                        }
+                      }}
+                      className="row-delete-btn"
+                      tabIndex={-1}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                      }}
+                      title="Delete row"
+                    >
+                      ✕
+                    </button>
+                    <div
+                      className="spreadsheet-row-resize-handle"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        startRowResize(row, e.clientY);
+                      }}
+                      onDoubleClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        autoFitRow(row);
+                      }}
+                      title="Drag to resize. Double-click to auto-fit."
+                    />
+                  </div>
+
+                {/* Cells */}
+                {Array.from({ length: colCount }).map((_, idx) => {
+                  const col = idx;
+                  const colId = getColId(col);
+                  if (!rowId || !colId) return null;
+                  const mergeInfo = getMergeInfo(row, col);
+                  const isMergedHidden = !!mergeInfo && !mergeInfo.isAnchor;
+                  const isHeaderRow = headerRowEnabled && row === 0;
+                  let mergedWidth: number | undefined;
+                  let mergedHeight: number | undefined;
+                  if (mergeInfo && mergeInfo.isAnchor) {
+                    mergedWidth = Array.from({ length: mergeInfo.range.endCol - mergeInfo.range.startCol + 1 }).reduce(
+                      (acc, _, cIdx) => acc + getColumnWidth(mergeInfo.range.startCol + cIdx),
+                      0,
+                    );
+                    mergedHeight = Array.from({ length: mergeInfo.range.endRow - mergeInfo.range.startRow + 1 }).reduce(
+                      (acc, _, rIdx) => acc + getRowHeight(mergeInfo.range.startRow + rIdx),
+                      0,
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={`${rowId}:${colId}`}
+                      onMouseDown={isMergedHidden ? undefined : (e) => handleMouseDown(row, col, e)}
+                      onMouseEnter={isMergedHidden ? undefined : () => handleMouseMove(row, col)}
+                      onContextMenu={isMergedHidden ? undefined : (e) => handleContextMenu(e, row, col)}
+                      style={isMergedHidden ? { pointerEvents: 'none' } : undefined}
+                    >
+                      <SpreadsheetCell
+                        rowId={rowId}
+                        colId={colId}
+                        width={getColumnWidth(col)}
+                        height={getRowHeight(row)}
+                        value={rowsData[row]?.values?.[colId]}
+                        onChange={(val) => {
+                          onRecordUndo?.();
+                          updateCellValue(tableId, rowId, colId, val);
+                          onCellChange?.(row, col, val);
+                          // implicit row creation when editing last row with non-empty
+                          if (val !== '' && row === rowCount - 1) {
+                            ensureRow(row + 1);
+                          }
+                        }}
+                        isSelected={!isMergedHidden && selectedRange.has(`${rowId}:${colId}`)}
+                        isActive={selectedCell?.rowId === rowId && selectedCell?.colId === colId}
+                        warnings={validationWarnings.get(`${rowId}:${colId}`)}
+                        shouldEdit={pendingEditKey === `${rowId}:${colId}`}
+                        editInitialValue={pendingEditKey === `${rowId}:${colId}` ? pendingEditValue : undefined}
+                        onEditingStarted={() => {
+                          setPendingEditKey(null);
+                          setPendingEditValue(undefined);
+                        }}
+                        onFormulaCommit={() => {
+                          if (formulaTargetCell === `${rowId}:${colId}`) {
+                            setIsFormulaMode(false);
+                            setFormulaTargetCell(null);
+                            setRawFormulaString('');
+                            setFormulaRangeText(null);
+                          }
+                        }}
+                        isFormulaTarget={formulaTargetCell === `${rowId}:${colId}`}
+                        formulaRangeText={formulaTargetCell === `${rowId}:${colId}` ? formulaRangeText : null}
+                        rawFormulaString={formulaTargetCell === `${rowId}:${colId}` ? rawFormulaString : null}
+                        isFormulaMode={isFormulaMode}
+                        onFormulaInputChange={(nextValue) => {
+                          handleFormulaInputChange(`${rowId}:${colId}`, nextValue);
+                        }}
+                        onCommitNavigate={(nextRow, nextCol) => {
+                          void navigateToCell(nextRow, nextCol, false);
+                        }}
+                        onFormulaCancel={() => {
+                          if (formulaTargetCell === `${rowId}:${colId}`) {
+                            setIsFormulaMode(false);
+                            setFormulaTargetCell(null);
+                            setRawFormulaString('');
+                            setFormulaRangeText(null);
+                          }
+                        }}
+                        onPasteRange={(startRow, startCol, text) => {
+                          void applyPaste(startRow, startCol, text);
+                        }}
+                        onFillHandleMouseDown={(startRow, startCol) => {
+                          startFillDrag(startRow, startCol);
+                        }}
+                        showFillHandle={!isMergedHidden && (() => {
+                          const bounds = getSelectionBounds();
+                          if (!bounds) return selectedRange.has(`${rowId}:${colId}`) && isActive;
+                          return row === bounds.maxRow && col === bounds.maxCol;
+                        })()}
+                        rowIndex={row}
+                        colIndex={col}
+                        isMergedHidden={isMergedHidden}
+                        isMergeAnchor={!!mergeInfo?.isAnchor}
+                        isHeaderRow={isHeaderRow}
+                        mergedWidth={mergedWidth}
+                        mergedHeight={mergedHeight}
+                      />
+                    </div>
+                  );
+                })}
+                </div>
+            );
+          })}
+          <div className="spreadsheet-row add-row-inline" style={{ display: 'flex' }}>
+            <div className="spreadsheet-row-header add-row-gutter">
+                <button
+                  type="button"
+                  className="add-row-btn"
+                  onClick={async () => {
+                    onRecordUndo?.();
+                    const id = await addRow(tableId);
+                    setRecentRowId(id);
+                    focusRowStart(id);
+                  }}
+                aria-label="Add row"
+                tabIndex={-1}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                }}
+              >
+                + Add row
+              </button>
+            </div>
+            <div className="add-row-fill" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+

@@ -1,0 +1,33 @@
+.qs-fill-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  min-width: 140px;
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+.qs-fill-menu-item {
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: #111827;
+  cursor: pointer;
+}
+
+.qs-fill-menu-item:hover {
+  background: #f3f4f6;
+}
+
+.qs-fill-menu-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+

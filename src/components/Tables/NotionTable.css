@@ -1,0 +1,554 @@
+/* NotionTable.css - Beautiful Notion-style table */
+
+/* ===== TABLE WRAPPER ===== */
+.notion-table-wrapper {
+  margin: 20px 0;
+  position: relative;
+  width: 100%;
+  overflow-x: auto;
+}
+
+.notion-table-container {
+  position: relative;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: white;
+  overflow: hidden;
+}
+
+/* ===== TABLE ===== */
+.notion-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14px;
+}
+
+/* ===== CORNER CELL ===== */
+.notion-table-corner {
+  width: 32px;
+  min-width: 32px;
+  background: #f9fafb;
+  border-right: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e5e7eb;
+  padding: 0;
+  position: sticky;
+  left: 0;
+  z-index: 3;
+}
+
+.corner-menu-btn {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #9ca3af;
+  transition: all 0.2s;
+  padding: 8px;
+}
+
+.corner-menu-btn:hover {
+  background: #f3f4f6;
+  color: #3b82f6;
+}
+
+/* ===== HEADER CELLS ===== */
+.notion-table-header {
+  background: #f9fafb;
+  border-right: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e5e7eb;
+  padding: 0;
+  position: relative;
+  font-weight: 600;
+  color: #374151;
+  height: 40px;
+  min-width: 100px;
+}
+
+.header-content {
+  display: flex;
+  align-items: center;
+  padding: 8px 12px;
+  gap: 4px;
+  height: 100%;
+}
+
+.header-input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-size: 14px;
+  font-weight: 600;
+  color: #374151;
+  padding: 0;
+}
+
+.header-input:focus {
+  background: white;
+  padding: 4px 6px;
+  border-radius: 4px;
+}
+
+.header-menu-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  color: #9ca3af;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: all 0.2s;
+}
+
+.notion-table-header:hover .header-menu-btn {
+  opacity: 1;
+}
+
+.header-menu-btn:hover {
+  background: #e5e7eb;
+  color: #3b82f6;
+}
+
+/* ===== RESIZE HANDLE ===== */
+.resize-handle {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 4px;
+  height: 100%;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.2s;
+  z-index: 2;
+}
+
+.resize-handle:hover {
+  background: #3b82f6;
+}
+
+.resize-handle:active {
+  background: #2563eb;
+}
+
+/* ===== ADD COLUMN BUTTONS ===== */
+.add-column-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  background: #3b82f6;
+  border: 2px solid white;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  cursor: pointer;
+  opacity: 0;
+  transition: all 0.2s;
+  z-index: 10;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+.add-column-left {
+  left: -10px;
+}
+
+.add-column-right {
+  right: -10px;
+}
+
+.notion-table-header:hover .add-column-btn {
+  opacity: 1;
+}
+
+.add-column-btn:hover {
+  transform: translateY(-50%) scale(1.1);
+  box-shadow: 0 4px 6px rgba(59, 130, 246, 0.3);
+}
+
+/* ===== ADD COLUMN AT END ===== */
+.add-column-end {
+  width: 40px;
+  min-width: 40px;
+  background: #f9fafb;
+  border-bottom: 1px solid #e5e7eb;
+  padding: 0;
+}
+
+.add-column-end-btn {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #9ca3af;
+  transition: all 0.2s;
+}
+
+.add-column-end-btn:hover {
+  background: #f3f4f6;
+  color: #3b82f6;
+}
+
+/* ===== ROW HANDLE ===== */
+.notion-table-row-handle {
+  width: 32px;
+  min-width: 32px;
+  background: #fafafa;
+  border-right: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e5e7eb;
+  padding: 0;
+  position: relative;
+  position: sticky;
+  left: 0;
+  z-index: 2;
+}
+
+.row-handle-btn {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  cursor: grab;
+  color: #9ca3af;
+  transition: all 0.2s;
+  padding: 8px;
+  opacity: 0;
+}
+
+tr:hover .row-handle-btn {
+  opacity: 1;
+}
+
+.row-handle-btn:hover {
+  background: #f3f4f6;
+  color: #3b82f6;
+}
+
+.row-handle-btn:active {
+  cursor: grabbing;
+}
+
+/* ===== ROW ACTIONS ===== */
+.row-actions {
+  position: absolute;
+  left: -10px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  gap: 4px;
+  z-index: 10;
+}
+
+.add-row-btn {
+  width: 20px;
+  height: 20px;
+  background: #3b82f6;
+  border: 2px solid white;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  cursor: pointer;
+  transition: all 0.2s;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+.add-row-btn:hover {
+  transform: scale(1.1);
+  box-shadow: 0 4px 6px rgba(59, 130, 246, 0.3);
+}
+
+/* ===== ADD ROW BETWEEN ===== */
+.add-row-between {
+  height: 0;
+  transition: height 0.2s;
+  position: relative;
+}
+
+.add-row-between td {
+  padding: 0;
+  border: none;
+  position: relative;
+}
+
+.add-row-between-btn {
+  position: absolute;
+  left: 50%;
+  top: -10px;
+  transform: translateX(-50%);
+  width: 20px;
+  height: 20px;
+  background: #3b82f6;
+  border: 2px solid white;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  cursor: pointer;
+  transition: all 0.2s;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  opacity: 0;
+}
+
+.add-row-between:hover .add-row-between-btn {
+  opacity: 1;
+}
+
+.add-row-between-btn:hover {
+  transform: translateX(-50%) scale(1.1);
+  box-shadow: 0 4px 6px rgba(59, 130, 246, 0.3);
+}
+
+/* ===== DATA CELLS ===== */
+.notion-table-cell {
+  border-right: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e5e7eb;
+  padding: 8px 12px;
+  background: white;
+  position: relative;
+  transition: all 0.2s;
+  cursor: text;
+  min-height: 36px;
+  vertical-align: top;
+}
+
+.notion-table-cell:hover {
+  background: #f9fafb;
+}
+
+.notion-table-cell.selected {
+  background: #dbeafe !important;
+  border: 2px solid #3b82f6 !important;
+}
+
+.cell-content {
+  min-height: 20px;
+  word-wrap: break-word;
+  white-space: pre-wrap;
+}
+
+.cell-input {
+  width: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-size: 14px;
+  font-family: inherit;
+  padding: 0;
+  color: #1f2937;
+}
+
+.cell-spacer {
+  width: 20px;
+  min-width: 20px;
+  border-bottom: 1px solid #e5e7eb;
+  background: white;
+}
+
+/* ===== ADD ROW BOTTOM ===== */
+.add-row-bottom {
+  padding: 8px 12px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.add-row-bottom-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #6b7280;
+  font-size: 14px;
+  border-radius: 4px;
+  transition: all 0.2s;
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.add-row-bottom-btn:hover {
+  background: #f3f4f6;
+  color: #3b82f6;
+}
+
+/* ===== COMMAND PALETTE ===== */
+.table-command-palette {
+  background: white;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1), 0 4px 6px rgba(0, 0, 0, 0.05);
+  z-index: 1000;
+  min-width: 200px;
+  animation: fadeInScale 0.15s ease-out;
+}
+
+@keyframes fadeInScale {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.palette-content {
+  padding: 4px;
+}
+
+.palette-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  font-size: 14px;
+  color: #374151;
+  border-radius: 4px;
+  transition: all 0.15s;
+}
+
+.palette-item:hover {
+  background: #f3f4f6;
+  color: #3b82f6;
+}
+
+.palette-item.danger {
+  color: #ef4444;
+}
+
+.palette-item.danger:hover {
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.palette-divider {
+  height: 1px;
+  background: #e5e7eb;
+  margin: 4px 0;
+}
+
+.palette-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: transparent;
+}
+
+/* ===== DARK MODE ===== */
+.app.dark .notion-table-wrapper {
+  border-color: #374151;
+}
+
+.app.dark .notion-table-container {
+  background: #1f2937;
+  border-color: #374151;
+}
+
+.app.dark .notion-table-corner,
+.app.dark .notion-table-header,
+.app.dark .add-column-end {
+  background: #111827;
+  border-color: #374151;
+}
+
+.app.dark .notion-table-row-handle {
+  background: #1a1d24;
+  border-color: #374151;
+}
+
+.app.dark .notion-table-cell {
+  background: #1f2937;
+  border-color: #374151;
+  color: #f3f4f6;
+}
+
+.app.dark .notion-table-cell:hover {
+  background: #374151;
+}
+
+.app.dark .table-command-palette {
+  background: #1f2937;
+  border-color: #374151;
+}
+
+.app.dark .palette-item {
+  color: #e5e7eb;
+}
+
+.app.dark .palette-item:hover {
+  background: #374151;
+  color: #60a5fa;
+}
+
+/* ===== RESPONSIVE ===== */
+@media (max-width: 768px) {
+  .notion-table {
+    font-size: 13px;
+  }
+  
+  .notion-table-header {
+    min-width: 120px;
+  }
+  
+  .add-column-btn,
+  .add-row-btn,
+  .add-row-between-btn {
+    opacity: 1; /* Always visible on mobile */
+  }
+}
+
+/* ===== SELECTION STYLES ===== */
+.notion-table-cell::selection {
+  background: #dbeafe;
+}
+
+/* ===== ACCESSIBILITY ===== */
+.notion-table button:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
+/* ===== SCROLLBAR ===== */
+.notion-table-wrapper::-webkit-scrollbar {
+  height: 8px;
+}
+
+.notion-table-wrapper::-webkit-scrollbar-track {
+  background: #f3f4f6;
+  border-radius: 4px;
+}
+
+.notion-table-wrapper::-webkit-scrollbar-thumb {
+  background: #d1d5db;
+  border-radius: 4px;
+}
+
+.notion-table-wrapper::-webkit-scrollbar-thumb:hover {
+  background: #9ca3af;
+}

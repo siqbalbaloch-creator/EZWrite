@@ -1,0 +1,295 @@
+import React, {
+  createContext,
+  type CSSProperties,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { ContextActionPalette, type ContextActionItem } from './ContextActionPalette';
+import { type ContextActionPaletteSource } from './events';
+
+type PaletteRect = {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+};
+
+export interface ContextActionPaletteRequest {
+  source: ContextActionPaletteSource;
+  rect: PaletteRect;
+  coreActions?: ContextActionItem[];
+  contextActions?: ContextActionItem[];
+  overflowActions?: ContextActionItem[];
+}
+
+interface ContextActionPaletteControllerValue {
+  showContextActionPalette: (request: ContextActionPaletteRequest) => void;
+  hideContextActionPalette: () => void;
+  isPaletteVisible: boolean;
+  activeSource: ContextActionPaletteSource | null;
+}
+
+const ContextActionPaletteControllerContext =
+  createContext<ContextActionPaletteControllerValue>({
+    showContextActionPalette: () => undefined,
+    hideContextActionPalette: () => undefined,
+    isPaletteVisible: false,
+    activeSource: null,
+  });
+
+export const useContextActionPaletteController = (): ContextActionPaletteControllerValue =>
+  useContext(ContextActionPaletteControllerContext);
+
+const TEXT_PALETTE_OFFSET = 10;
+const TEXT_PALETTE_EDGE_PADDING = 10;
+const SPREADSHEET_PALETTE_OFFSET = 16;
+const HORIZONTAL_CLAMP_PADDING = 12;
+const CANVAS_CLAMP_PADDING = 12;
+
+const clampPosition = (
+  x: number,
+  y: number,
+  paletteWidth: number,
+  paletteHeight: number,
+): { left: number; top: number } => {
+  const padding = TEXT_PALETTE_EDGE_PADDING;
+  const screenW = window.innerWidth;
+  const screenH = window.innerHeight;
+  let newX = x;
+  let newY = y;
+
+  if (newX + paletteWidth > screenW - padding) {
+    newX = screenW - paletteWidth - padding;
+  }
+  if (newX < padding) {
+    newX = padding;
+  }
+
+  if (newY + paletteHeight > screenH - padding) {
+    newY = y - paletteHeight - 12;
+  }
+  if (newY < padding) {
+    newY = padding;
+  }
+
+  return { left: newX, top: newY };
+};
+
+const getCanvasContentRect = (): DOMRect | null => {
+  if (typeof document === 'undefined') return null;
+  const container = document.querySelector<HTMLElement>('.editor-mode-shell');
+  if (!container) return null;
+  return container.getBoundingClientRect();
+};
+
+const computeTextPalettePosition = (
+  rect: PaletteRect,
+  paletteRect: DOMRect,
+): { left: number; top: number } => {
+  const paletteWidth = paletteRect.width;
+  const paletteHeight = paletteRect.height;
+  const desiredY = rect.top - paletteHeight - TEXT_PALETTE_OFFSET;
+  return clampPosition(rect.left, desiredY, paletteWidth, paletteHeight);
+};
+
+const computeSpreadsheetPalettePosition = (
+  rect: PaletteRect,
+  paletteRect: DOMRect,
+): { left: number; top: number } => {
+  const selectionWidth = rect.right - rect.left;
+  const centeredLeft = rect.left + (selectionWidth - paletteRect.width) / 2;
+  let left = centeredLeft;
+  if (typeof window !== 'undefined') {
+    const scrollX = window.scrollX ?? window.pageXOffset ?? 0;
+    const minLeft = scrollX + HORIZONTAL_CLAMP_PADDING;
+    const maxLeft = scrollX + window.innerWidth - paletteRect.width - HORIZONTAL_CLAMP_PADDING;
+    left = Math.min(Math.max(left, minLeft), Math.max(minLeft, maxLeft));
+  }
+  const canvasRect = getCanvasContentRect();
+  if (canvasRect) {
+    const minCanvasLeft = canvasRect.left + CANVAS_CLAMP_PADDING;
+    const maxCanvasLeft = canvasRect.right - paletteRect.width - CANVAS_CLAMP_PADDING;
+    if (!Number.isNaN(minCanvasLeft) && !Number.isNaN(maxCanvasLeft)) {
+      left = Math.min(Math.max(left, minCanvasLeft), Math.max(minCanvasLeft, maxCanvasLeft));
+    }
+  }
+  let top = rect.top - paletteRect.height - SPREADSHEET_PALETTE_OFFSET;
+  if (typeof window !== 'undefined') {
+    const viewportTop = window.scrollY ?? window.pageYOffset ?? 0;
+    if (top < viewportTop) {
+      top = rect.bottom + SPREADSHEET_PALETTE_OFFSET;
+    }
+  }
+  return { left, top };
+};
+
+const computePaletteStyle = (
+  request: ContextActionPaletteRequest,
+  paletteRect: DOMRect,
+): CSSProperties => {
+  const position =
+    request.source === 'spreadsheet'
+      ? computeSpreadsheetPalettePosition(request.rect, paletteRect)
+      : computeTextPalettePosition(request.rect, paletteRect);
+  return {
+    left: position.left,
+    top: position.top,
+    visibility: 'visible',
+  };
+};
+
+const isInsideFocusedCanvasBlock = (node: Node | null): boolean => {
+  if (!node || !(node instanceof Element)) return false;
+  return Boolean(node.closest('.canvas-block.is-focused'));
+};
+
+const createPortalRoot = (): HTMLElement | null => {
+  if (typeof document === 'undefined') return null;
+  let root = document.getElementById('context-action-palette-root');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'context-action-palette-root';
+    root.style.position = 'absolute';
+    root.style.top = '0';
+    root.style.left = '0';
+    root.style.width = '100%';
+    root.style.height = '0';
+    root.style.pointerEvents = 'none';
+    document.body.appendChild(root);
+  }
+  return root;
+};
+
+export const ContextActionPaletteController: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const [request, setRequest] = useState<ContextActionPaletteRequest | null>(null);
+  const [paletteStyle, setPaletteStyle] = useState<CSSProperties>({
+    left: -9999,
+    top: -9999,
+    visibility: 'hidden',
+  });
+  const paletteRef = useRef<HTMLDivElement | null>(null);
+  const layoutTickRef = useRef(0);
+  const controllerRequestId = useRef(0);
+
+  const portalRoot = useMemo(createPortalRoot, []);
+
+  const showContextActionPalette = useCallback(
+    (payload: ContextActionPaletteRequest) => {
+      controllerRequestId.current += 1;
+      setRequest({ ...payload });
+    },
+    [],
+  );
+
+  const hideContextActionPalette = useCallback(() => {
+    setRequest(null);
+  }, []);
+
+  const isPaletteVisible = Boolean(request);
+  const activeSource = request?.source ?? null;
+
+  const [ignoreLayoutTick, setIgnoreLayoutTick] = useState(0);
+
+  useEffect(() => {
+    if (!request) {
+      setPaletteStyle({
+        left: -9999,
+        top: -9999,
+        visibility: 'hidden',
+      });
+      return;
+    }
+
+    let rafId: number | null = null;
+    const ensurePosition = () => {
+      const palette = paletteRef.current;
+      if (!palette) {
+        rafId = window.requestAnimationFrame(ensurePosition);
+        return;
+      }
+      const paletteRect = palette.getBoundingClientRect();
+      if (!paletteRect.width || !paletteRect.height) {
+        rafId = window.requestAnimationFrame(ensurePosition);
+        return;
+      }
+      const nextStyle = computePaletteStyle(request, paletteRect);
+      setPaletteStyle(nextStyle);
+    };
+
+    ensurePosition();
+    return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [request, ignoreLayoutTick]);
+
+  useEffect(() => {
+    const triggerLayout = () => {
+      layoutTickRef.current += 1;
+      setIgnoreLayoutTick(layoutTickRef.current);
+    };
+    window.addEventListener('scroll', triggerLayout, true);
+    window.addEventListener('resize', triggerLayout);
+    return () => {
+      window.removeEventListener('scroll', triggerLayout, true);
+      window.removeEventListener('resize', triggerLayout);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isPaletteVisible) return undefined;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (paletteRef.current?.contains(target)) return;
+      if (isInsideFocusedCanvasBlock(target)) return;
+      hideContextActionPalette();
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        hideContextActionPalette();
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isPaletteVisible, hideContextActionPalette]);
+
+  const paletteElement = isPaletteVisible ? (
+    <ContextActionPalette
+      ref={paletteRef}
+      coreActions={request?.coreActions}
+      contextActions={request?.contextActions}
+      overflowActions={request?.overflowActions}
+      style={paletteStyle}
+    />
+  ) : null;
+
+  const value = useMemo(
+    () => ({
+      showContextActionPalette,
+      hideContextActionPalette,
+      isPaletteVisible,
+      activeSource,
+    }),
+    [showContextActionPalette, hideContextActionPalette, isPaletteVisible, activeSource],
+  );
+
+  return (
+    <ContextActionPaletteControllerContext.Provider value={value}>
+      {children}
+      {portalRoot && paletteElement ? createPortal(paletteElement, portalRoot) : paletteElement}
+    </ContextActionPaletteControllerContext.Provider>
+  );
+};

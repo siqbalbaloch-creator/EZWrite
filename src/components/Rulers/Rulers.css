@@ -1,0 +1,160 @@
+/* Rulers - Word Style */
+
+.ruler {
+  position: absolute;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  user-select: none;
+  z-index: 10;
+}
+
+.ruler.dark {
+  background: #1E293B;
+  border-color: #334155;
+}
+
+/* Horizontal Ruler */
+.ruler-horizontal {
+  top: 0;
+  left: 30px; /* Space for vertical ruler */
+  right: 0;
+  height: 25px;
+  border-bottom: 1px solid #CBD5E1;
+}
+
+.ruler.dark.ruler-horizontal {
+  border-bottom-color: #475569;
+}
+
+/* Vertical Ruler */
+.ruler-vertical {
+  top: 25px; /* Below horizontal ruler */
+  left: 0;
+  bottom: 40px; /* Space for status bar */
+  width: 30px;
+  border-right: 1px solid #CBD5E1;
+}
+
+.ruler.dark.ruler-vertical {
+  border-right-color: #475569;
+}
+
+/* Ruler Marks Container */
+.ruler-horizontal .ruler-marks {
+  display: flex;
+  height: 100%;
+  padding-left: 10px;
+}
+
+.ruler-vertical .ruler-marks {
+  display: flex;
+  flex-direction: column;
+  padding-top: 10px;
+}
+
+/* Individual Ruler Mark */
+.ruler-horizontal .ruler-mark {
+  display: flex;
+  align-items: flex-end;
+  width: 96px; /* 1 inch = 96px at 100% zoom */
+  height: 100%;
+  position: relative;
+}
+
+.ruler-vertical .ruler-mark {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 96px; /* 1 inch = 96px at 100% zoom */
+  width: 100%;
+  position: relative;
+}
+
+/* Ruler Ticks */
+.ruler-tick {
+  position: absolute;
+  background: #64748B;
+}
+
+.ruler.dark .ruler-tick {
+  background: #94A3B8;
+}
+
+/* Horizontal Ticks */
+.ruler-horizontal .ruler-tick {
+  bottom: 0;
+  width: 1px;
+}
+
+.ruler-horizontal .ruler-tick-major {
+  height: 8px;
+}
+
+.ruler-horizontal .ruler-tick-half {
+  height: 6px;
+  left: 48px; /* Half inch */
+}
+
+.ruler-horizontal .ruler-tick-quarter {
+  height: 4px;
+}
+
+.ruler-horizontal .ruler-tick-quarter:first-of-type {
+  left: 24px; /* Quarter inch */
+}
+
+.ruler-horizontal .ruler-tick-quarter:last-of-type {
+  left: 72px; /* Three quarter inch */
+}
+
+/* Vertical Ticks */
+.ruler-vertical .ruler-tick {
+  right: 0;
+  height: 1px;
+}
+
+.ruler-vertical .ruler-tick-major {
+  width: 8px;
+}
+
+.ruler-vertical .ruler-tick-half {
+  width: 6px;
+  top: 48px; /* Half inch */
+}
+
+.ruler-vertical .ruler-tick-quarter {
+  width: 4px;
+}
+
+.ruler-vertical .ruler-tick-quarter:first-of-type {
+  top: 24px; /* Quarter inch */
+}
+
+.ruler-vertical .ruler-tick-quarter:last-of-type {
+  top: 72px; /* Three quarter inch */
+}
+
+/* Ruler Numbers */
+.ruler-number {
+  font-size: 9px;
+  color: #64748B;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.ruler.dark .ruler-number {
+  color: #94A3B8;
+}
+
+.ruler-horizontal .ruler-number {
+  position: absolute;
+  bottom: 2px;
+  left: 2px;
+}
+
+.ruler-vertical .ruler-number {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  font-size: 8px;
+}

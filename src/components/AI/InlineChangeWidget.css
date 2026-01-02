@@ -1,0 +1,129 @@
+/* Inline Change Widget */
+.inline-change-widget {
+  display: inline-block;
+  position: relative;
+  margin-left: 4px;
+  z-index: 1000;
+}
+
+/* Small icon button */
+.change-icon {
+  background: none;
+  border: none;
+  font-size: 14px;
+  cursor: pointer;
+  padding: 0 4px;
+  opacity: 0.7;
+  transition: all 0.2s;
+  vertical-align: middle;
+  line-height: 1;
+}
+
+.change-icon:hover {
+  opacity: 1;
+  transform: scale(1.1);
+}
+
+/* Dropdown menu */
+.change-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 4px;
+  background: white;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  min-width: 120px;
+  overflow: hidden;
+  animation: slideDown 0.2s ease-out;
+  z-index: 10000;
+}
+
+@keyframes slideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Dropdown options */
+.change-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  background: white;
+  border: none;
+  border-bottom: 1px solid #f3f4f6;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  transition: background 0.2s;
+}
+
+.change-option:last-child {
+  border-bottom: none;
+}
+
+.change-option:hover {
+  background: #f9fafb;
+}
+
+/* Reject option */
+.change-option.reject {
+  color: #dc2626;
+}
+
+.change-option.reject:hover {
+  background: #fef2f2;
+}
+
+/* Redo option */
+.change-option.redo {
+  color: #2563eb;
+}
+
+.change-option.redo:hover {
+  background: #eff6ff;
+}
+
+/* Dark mode */
+@media (prefers-color-scheme: dark) {
+  .change-dropdown {
+    background: #1f2937;
+    border-color: #374151;
+  }
+
+  .change-option {
+    background: #1f2937;
+    border-color: #374151;
+    color: #e5e7eb;
+  }
+
+  .change-option:hover {
+    background: #374151;
+  }
+
+  .change-option.reject {
+    color: #ef4444;
+  }
+
+  .change-option.reject:hover {
+    background: #7f1d1d;
+  }
+
+  .change-option.redo {
+    color: #60a5fa;
+  }
+
+  .change-option.redo:hover {
+    background: #1e3a8a;
+  }
+}

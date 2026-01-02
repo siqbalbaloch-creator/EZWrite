@@ -1,0 +1,338 @@
+/* EZwrite Editor Styles - Soft Page Breaks */
+
+/* Main editor container */
+.editor-container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #f5f5f5;
+}
+
+/* Editor content area - scrollable workspace */
+.editor-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 40px 20px;
+  background: #e8e8e8; /* Gray workspace like MS Word */
+}
+
+/* White paper page */
+.editor-page {
+  width: 8.5in;
+  min-height: 11in;
+  margin: 0 auto;
+  padding: 1in;
+  background: white;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  position: relative;
+}
+
+/* TipTap editor */
+.ProseMirror {
+  min-height: 11in;
+  outline: none;
+  font-family: 'Times New Roman', Times, serif;
+  font-size: 12pt;
+  line-height: 1.6;
+  color: #000;
+  position: relative;
+}
+
+/* Basic text styles */
+.ProseMirror p {
+  margin: 0 0 12pt 0;
+}
+
+.ProseMirror h1 {
+  font-size: 24pt;
+  font-weight: bold;
+  margin: 24pt 0 12pt 0;
+  line-height: 1.2;
+}
+
+.ProseMirror h2 {
+  font-size: 18pt;
+  font-weight: bold;
+  margin: 18pt 0 9pt 0;
+  line-height: 1.2;
+}
+
+.ProseMirror h3 {
+  font-size: 14pt;
+  font-weight: bold;
+  margin: 14pt 0 7pt 0;
+  line-height: 1.2;
+}
+
+/* Soft Page Break - Visual indicator only */
+.ProseMirror .page-break {
+  position: relative;
+  margin: 40px 0;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  page-break-after: always;
+  break-after: page;
+}
+
+/* Soft shadow gradient to indicate page end */
+.ProseMirror .page-break::before {
+  content: '';
+  position: absolute;
+  left: -1in;
+  right: -1in;
+  top: -20px;
+  height: 40px;
+  background: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0.03) 50%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  pointer-events: none;
+}
+
+/* Page number indicator */
+.ProseMirror .page-break::after {
+  content: 'Page ' attr(data-page);
+  position: absolute;
+  font-size: 10px;
+  color: #9ca3af;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background: white;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid #e5e7eb;
+  z-index: 1;
+}
+
+.ProseMirror .page-break:hover::after {
+  color: #3b82f6;
+  border-color: #3b82f6;
+}
+
+/* Lists */
+.ProseMirror ul,
+.ProseMirror ol {
+  padding-left: 30px;
+  margin: 0 0 12pt 0;
+}
+
+.ProseMirror li {
+  margin: 0 0 6pt 0;
+}
+
+/* Images */
+.ProseMirror img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 12pt 0;
+}
+
+/* Links */
+.ProseMirror a {
+  color: #0066cc;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.ProseMirror a:hover {
+  color: #0052a3;
+}
+
+/* Text formatting */
+.ProseMirror strong,
+.ProseMirror b {
+  font-weight: bold;
+}
+
+.ProseMirror em,
+.ProseMirror i {
+  font-style: italic;
+}
+
+.ProseMirror u {
+  text-decoration: underline;
+}
+
+.ProseMirror mark {
+  background-color: yellow;
+  padding: 2px 0;
+}
+
+/* Placeholder */
+.ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: #adb5bd;
+  pointer-events: none;
+  height: 0;
+}
+
+/* Selection */
+.ProseMirror ::selection {
+  background: rgba(59, 130, 246, 0.3);
+}
+
+/* Print styles */
+@media print {
+  .editor-content {
+    padding: 0;
+    background: white;
+  }
+
+  .editor-page {
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+    page-break-after: always;
+  }
+
+  .ProseMirror .page-break {
+    page-break-after: always !important;
+    break-after: page !important;
+    height: 0 !important;
+    margin: 0 !important;
+  }
+
+  .ProseMirror .page-break::before,
+  .ProseMirror .page-break::after {
+    display: none !important;
+  }
+}
+
+/* Scrollbar */
+.editor-content::-webkit-scrollbar {
+  width: 12px;
+}
+
+.editor-content::-webkit-scrollbar-track {
+  background: #e8e8e8;
+}
+
+.editor-content::-webkit-scrollbar-thumb {
+  background: #cbd5e0;
+  border-radius: 6px;
+}
+
+.editor-content::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Floating Toolbar Styles */
+.floating-toolbar {
+  position: fixed;
+  z-index: 1000;
+  animation: fadeIn 100ms ease-in;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+.floating-toolbar-content {
+  background: white;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.floating-toolbar-btn {
+  background: none;
+  border: none;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  color: #374151;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.floating-toolbar-btn:hover {
+  background: #f3f4f6;
+  color: #1f2937;
+}
+
+.floating-toolbar-btn.active {
+  background: #dbeafe;
+  color: #2563eb;
+}
+
+.floating-toolbar-divider {
+  width: 1px;
+  height: 20px;
+  background: #e5e7eb;
+  margin: 0 4px;
+}
+
+.floating-toolbar-ai {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white !important;
+  padding: 6px 12px;
+  font-weight: 600;
+  margin-left: 4px;
+}
+
+.floating-toolbar-ai:hover {
+  background: linear-gradient(135deg, #5a67d8 0%, #6b46c1 100%);
+  color: white !important;
+}
+
+/* AI Popup Menu */
+.ai-popup {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  background: white;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  padding: 4px;
+  min-width: 200px;
+  z-index: 1001;
+  animation: slideDown 150ms ease-out;
+}
+
+@keyframes slideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ai-popup-item {
+  padding: 8px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 13px;
+  color: #374151;
+  transition: background 0.15s;
+  white-space: nowrap;
+}
+
+.ai-popup-item:hover {
+  background: #f3f4f6;
+}

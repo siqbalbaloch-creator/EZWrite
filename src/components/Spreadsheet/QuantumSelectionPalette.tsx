@@ -1,0 +1,840 @@
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import {
+  Copy,
+  CopyPlus,
+  Trash2,
+  Type,
+  Eraser,
+  Sigma,
+  Columns,
+  SortAsc,
+  SortDesc,
+  Divide,
+  Hash,
+} from 'lucide-react';
+import { getSpreadsheetStoreByBlockId } from '../../canvas/SpreadsheetStoreProvider';
+import { useSpreadsheetStore, parseCellId, getCellId } from '../../stores/spreadsheetStore';
+import { useEditorStore } from '../../stores/editorStore';
+import { useDataStoreStore } from '../../stores/dataStoreStore';
+import { useContextActionPaletteController } from '../../components/ContextActionPaletteController';
+import type { ContextActionItem } from '../../components/ContextActionPalette';
+import type { Suggestion } from '../../commandPalette/suggestions/AISuggestionGenerator';
+
+type AggregateFn = 'SUM' | 'AVERAGE' | 'COUNT';
+
+interface QuantumSelectionPaletteProps {
+  sheetId: string | null;
+  tableId?: string | null;
+  suggestions?: Suggestion[];
+  onRecordUndo?: () => void;
+  onRegisterAggregateHandler?: (handler: ((fn: AggregateFn) => boolean) | null) => void;
+}
+
+const computeSelectionBounds = (selectedCells: Set<string>, activeCell: string | null) => {
+  const ids = selectedCells.size > 0 ? Array.from(selectedCells) : activeCell ? [activeCell] : [];
+  if (ids.length === 0) return null;
+
+  let minRow = Infinity;
+  let maxRow = -Infinity;
+  let minCol = Infinity;
+  let maxCol = -Infinity;
+
+  ids.forEach((id) => {
+    const { row, col } = parseCellId(id);
+    minRow = Math.min(minRow, row);
+    maxRow = Math.max(maxRow, row);
+    minCol = Math.min(minCol, col);
+    maxCol = Math.max(maxCol, col);
+  });
+
+  return { minRow, maxRow, minCol, maxCol };
+};
+
+const computeRectFromElements = (elements: HTMLElement[]) => {
+  if (elements.length === 0) return null;
+  const rects = elements.map((el) => el.getBoundingClientRect());
+  return rects.reduce(
+    (acc, rect) => ({
+      left: Math.min(acc.left, rect.left),
+      right: Math.max(acc.right, rect.right),
+      top: Math.min(acc.top, rect.top),
+      bottom: Math.max(acc.bottom, rect.bottom),
+    }),
+    {
+      left: rects[0].left,
+      right: rects[0].right,
+      top: rects[0].top,
+      bottom: rects[0].bottom,
+    },
+  );
+};
+
+const hasValidRect = (rect: ReturnType<typeof computeRectFromElements> | null) =>
+  Boolean(rect) &&
+  rect.right - rect.left > 0 &&
+  rect.bottom - rect.top > 0;
+
+export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = ({
+  sheetId,
+  tableId: propTableId,
+  onRecordUndo,
+  onRegisterAggregateHandler,
+}) => {
+  const { showContextActionPalette, hideContextActionPalette } =
+    useContextActionPaletteController();
+  const blockStore = sheetId ? getSpreadsheetStoreByBlockId(sheetId) : null;
+  const spreadsheetStore = blockStore ?? useSpreadsheetStore;
+  const selectedCells = spreadsheetStore((s) => s.selectedCells);
+  const activeCell = spreadsheetStore((s) => s.activeCell);
+  const setCellStyle = spreadsheetStore((s) => s.setCellStyle);
+  const setCellFormula = spreadsheetStore((s) => s.setCellFormula);
+  const setCellValue = spreadsheetStore((s) => s.setCellValue);
+  const setCellFormat = spreadsheetStore((s) => s.setCellFormat);
+  const getCell = spreadsheetStore((s) => s.getCell);
+  const getCellFormat = spreadsheetStore((s) => s.getCellFormat);
+  const mergeCells = spreadsheetStore((s) => s.mergeCells);
+  const cellMergeMap = spreadsheetStore((s) => s.cellMergeMap);
+  const setColumnWidth = spreadsheetStore((s) => s.setColumnWidth);
+  const activeSheetId = spreadsheetStore((s) => s.activeSheetId);
+
+  const getActiveDocument = useEditorStore((s) => s.getActiveDocument);
+  const getTable = useDataStoreStore((s) => s.getTable);
+  const addRow = useDataStoreStore((s) => s.addRow);
+  const addColumn = useDataStoreStore((s) => s.addColumn);
+  const updateCellValue = useDataStoreStore((s) => s.updateCellValue);
+  const updateData = useDataStoreStore((s) => s.updateData);
+
+  const selectionBounds = useMemo(
+    () => computeSelectionBounds(selectedCells, activeCell),
+    [selectedCells, activeCell],
+  );
+  const selectionCellIds = useMemo(() => {
+    if (selectedCells.size > 0) return Array.from(selectedCells);
+    if (activeCell) return [activeCell];
+    return [];
+  }, [selectedCells, activeCell]);
+  const sortedSelectionCells = useMemo(
+    () =>
+      selectionCellIds
+        .map((id) => ({ id, ...parseCellId(id) }))
+        .sort((a, b) => (a.row - b.row) || (a.col - b.col)),
+    [selectionCellIds],
+  );
+  const selectionIsRange = selectionCellIds.length > 1;
+  const selectionHasMerged = useMemo(
+    () => selectionCellIds.some((id) => cellMergeMap.has(id)),
+    [selectionCellIds, cellMergeMap],
+  );
+  const selectionHasNumeric = useMemo(
+    () =>
+      selectionCellIds.some((id) => {
+        const cell = getCell(id);
+        const value = cell?.value;
+        if (typeof value === 'number') return true;
+        if (typeof value === 'string' && value.trim() !== '' && !Number.isNaN(Number(value))) return true;
+        return false;
+      }),
+    [selectionCellIds, getCell],
+  );
+
+  const applyStyleToSelection = useCallback(
+    (style: Record<string, unknown>, recordUndo = true) => {
+      const ids =
+        selectedCells.size > 0
+          ? selectedCells
+          : activeCell
+            ? new Set([activeCell])
+            : new Set<string>();
+      if (ids.size === 0) return;
+      if (recordUndo) onRecordUndo?.();
+      ids.forEach((id) => {
+        setCellStyle(id, style);
+      });
+    },
+    [activeCell, onRecordUndo, selectedCells, setCellStyle],
+  );
+
+  const applyNumberFormat = useCallback(
+    (type: 'general' | 'integer' | 'decimal' | 'currency' | 'percent') => {
+      const ids =
+        selectedCells.size > 0
+          ? selectedCells
+          : activeCell
+            ? new Set([activeCell])
+            : new Set<string>();
+      if (ids.size === 0) return;
+      onRecordUndo?.();
+      ids.forEach((id) => {
+        const decimals =
+          type === 'integer'
+            ? 0
+            : type === 'decimal'
+              ? 2
+              : type === 'percent'
+                ? 0
+                : type === 'currency'
+                  ? 2
+                  : undefined;
+        setCellStyle(id, { numberFormat: { type, decimals } });
+      });
+    },
+    [activeCell, onRecordUndo, selectedCells, setCellStyle],
+  );
+
+  const coerceNumeric = useCallback((value: unknown) => {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed === '') return null;
+      const num = Number(trimmed);
+      return Number.isFinite(num) ? num : null;
+    }
+    return null;
+  }, []);
+
+  const resolveLegacyTableId = useCallback(() => {
+    const doc = getActiveDocument();
+    if (!doc || doc.type !== 'spreadsheet') return null;
+    let parsed: any = null;
+    try {
+      parsed = JSON.parse(doc.content || '{}');
+    } catch {
+      parsed = null;
+    }
+    const sheets = Array.isArray(parsed?.sheets) ? parsed.sheets : [];
+    if (!sheets.length) return null;
+    const sheetIdToUse = activeSheetId || parsed?.activeSheetId || sheets[0]?.id;
+    const sheet = sheets.find((s: any) => s.id === sheetIdToUse) || sheets[0];
+    return typeof sheet?.tableId === 'string' ? sheet.tableId : null;
+  }, [activeSheetId, getActiveDocument]);
+
+  const applyAggregate = useCallback(
+    (fn: AggregateFn) => {
+      if (!selectionBounds) return false;
+      const ids = selectionCellIds.length > 0 ? selectionCellIds : activeCell ? [activeCell] : [];
+      if (ids.length === 0) return false;
+
+      const numbers: number[] = [];
+      ids.forEach((id) => {
+        const cell = getCell(id);
+        const num = coerceNumeric(cell?.value);
+        if (num !== null) numbers.push(num);
+      });
+      if (numbers.length === 0) return false;
+
+      const start = getCellId(selectionBounds.minRow, selectionBounds.minCol);
+      const end = getCellId(selectionBounds.maxRow, selectionBounds.maxCol);
+      const range = start === end ? start : `${start}:${end}`;
+      const formula = `=${fn}(${range})`;
+
+      const rowCount = selectionBounds.maxRow - selectionBounds.minRow + 1;
+      const colCount = selectionBounds.maxCol - selectionBounds.minCol + 1;
+      const isSingleCell = ids.length <= 1;
+      const activePos = parseCellId(activeCell || ids[0]);
+      const targetRow = isSingleCell
+        ? activePos.row
+        : rowCount > 1 && colCount === 1
+          ? selectionBounds.maxRow + 1
+          : colCount > 1 && rowCount === 1
+            ? selectionBounds.minRow
+            : selectionBounds.maxRow + 1;
+      const targetCol = isSingleCell
+        ? activePos.col
+        : rowCount > 1 && colCount === 1
+          ? selectionBounds.minCol
+          : colCount > 1 && rowCount === 1
+            ? selectionBounds.maxCol + 1
+            : selectionBounds.minCol;
+
+      const tableId = propTableId ?? resolveLegacyTableId();
+      if (!tableId) return false;
+      let table = getTable(tableId);
+      if (!table) return false;
+
+      while ((table.rowData?.length || 0) <= targetRow) {
+        addRow(tableId);
+        table = getTable(tableId);
+        if (!table) return false;
+      }
+
+      while ((table.columns?.length || 0) <= targetCol) {
+        addColumn(tableId, { name: `Column ${(table.columns?.length || 0) + 1}` });
+        table = getTable(tableId);
+        if (!table) return false;
+      }
+
+      const rowId = table.rowData?.[targetRow]?.id;
+      const colId = table.columns?.[targetCol]?.id;
+      if (!rowId || !colId) return false;
+
+      const targetA1 = getCellId(targetRow, targetCol);
+      const existingValue = table.rowData?.[targetRow]?.values?.[colId];
+      const existingFormula = getCell(targetA1)?.formula;
+      const hasContent =
+        existingValue !== undefined && String(existingValue).trim() !== '';
+      const isAggregateFormula =
+        typeof existingFormula === 'string' && /^=(sum|average|count)\(/i.test(existingFormula);
+      if (hasContent && !isAggregateFormula) {
+        return false;
+      }
+
+      onRecordUndo?.();
+      setCellFormula(targetA1, formula);
+      updateCellValue(tableId, rowId, colId, formula);
+      return true;
+    },
+    [
+      selectionBounds,
+      selectionCellIds,
+      activeCell,
+      getCell,
+      getTable,
+      addRow,
+      addColumn,
+      coerceNumeric,
+      updateCellValue,
+      setCellFormula,
+      resolveLegacyTableId,
+      propTableId,
+      onRecordUndo,
+    ],
+  );
+
+  const applyAggregateRef = useRef<((fn: AggregateFn) => boolean) | null>(null);
+  applyAggregateRef.current = applyAggregate;
+  const aggregateHandler = useCallback((fn: AggregateFn) => {
+    const handler = applyAggregateRef.current;
+    if (!handler) return false;
+    return handler(fn);
+  }, []);
+
+  useEffect(() => {
+    if (!onRegisterAggregateHandler) return undefined;
+    onRegisterAggregateHandler(aggregateHandler);
+    return () => {
+      onRegisterAggregateHandler(null);
+    };
+  }, [aggregateHandler, onRegisterAggregateHandler]);
+
+  const handleMerge = useCallback(() => {
+    if (!selectionBounds || !selectionIsRange) return;
+    const start = getCellId(selectionBounds.minRow, selectionBounds.minCol);
+    const end = getCellId(selectionBounds.maxRow, selectionBounds.maxCol);
+    onRecordUndo?.();
+    applyStyleToSelection({ align: 'center', verticalAlign: 'middle' }, false);
+    mergeCells(start, end);
+  }, [selectionBounds, selectionIsRange, mergeCells, onRecordUndo, applyStyleToSelection]);
+
+  const copySelectionToClipboard = useCallback(async () => {
+    if (sortedSelectionCells.length === 0) return;
+    const rows: string[][] = [];
+    let currentRow = sortedSelectionCells[0].row;
+    let rowValues: string[] = [];
+    sortedSelectionCells.forEach(({ id, row }) => {
+      if (row !== currentRow) {
+        rows.push(rowValues);
+        rowValues = [];
+        currentRow = row;
+      }
+      const cell = getCell(id);
+      const value = cell?.value;
+      rowValues.push(value === undefined || value === null ? '' : String(value));
+    });
+    if (rowValues.length) {
+      rows.push(rowValues);
+    }
+    const serialized = rows.map((row) => row.join('\t')).join('\n');
+    if (!serialized) return;
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(serialized);
+        return;
+      } catch {
+        // fall through to textarea fallback
+      }
+    }
+    if (typeof document === 'undefined') return;
+    const textarea = document.createElement('textarea');
+    textarea.value = serialized;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    document.execCommand('copy');
+    document.body.removeChild(textarea);
+  }, [sortedSelectionCells, getCell]);
+
+  const handleDeleteSelection = useCallback(() => {
+    if (selectionCellIds.length === 0) return;
+    onRecordUndo?.();
+    selectionCellIds.forEach((id) => {
+      setCellValue(id, '');
+    });
+  }, [selectionCellIds, setCellValue, onRecordUndo]);
+
+  const handleClearCell = useCallback(() => {
+    if (selectionCellIds.length === 0) return;
+    onRecordUndo?.();
+    const targetId = selectionCellIds[0];
+    setCellValue(targetId, '');
+    setCellFormat(targetId, null);
+  }, [selectionCellIds, setCellValue, setCellFormat, onRecordUndo]);
+
+  const handleClearFormatting = useCallback(() => {
+    if (selectionCellIds.length === 0) return;
+    onRecordUndo?.();
+    selectionCellIds.forEach((id) => {
+      setCellFormat(id, null);
+    });
+  }, [selectionCellIds, setCellFormat, onRecordUndo]);
+
+  const handleNumberFormat = useCallback(() => {
+    applyNumberFormat('general');
+  }, [applyNumberFormat]);
+
+  const handleDuplicateSelection = useCallback(() => {
+    if (!selectionBounds || selectionCellIds.length === 0) return;
+    const tableId = propTableId ?? resolveLegacyTableId();
+    if (!tableId) return;
+    let table = getTable(tableId);
+    if (!table) return;
+
+    const rowCount = selectionBounds.maxRow - selectionBounds.minRow + 1;
+    const colCount = selectionBounds.maxCol - selectionBounds.minCol + 1;
+    const targetRowStart = selectionBounds.maxRow + 1;
+    const targetColStart = selectionBounds.minCol;
+
+    while ((table.rowData?.length || 0) <= targetRowStart + rowCount - 1) {
+      addRow(tableId);
+      table = getTable(tableId);
+      if (!table) return;
+    }
+    while ((table.columns?.length || 0) <= targetColStart + colCount - 1) {
+      addColumn(tableId, { name: `Column ${(table.columns?.length || 0) + 1}` });
+      table = getTable(tableId);
+      if (!table) return;
+    }
+
+    onRecordUndo?.();
+    selectionCellIds.forEach((id) => {
+      const { row, col } = parseCellId(id);
+      const rowOffset = row - selectionBounds.minRow;
+      const colOffset = col - selectionBounds.minCol;
+      const targetRow = targetRowStart + rowOffset;
+      const targetCol = targetColStart + colOffset;
+      const targetId = getCellId(targetRow, targetCol);
+      const sourceCell = getCell(id);
+      const format = getCellFormat(id);
+      const payload = sourceCell?.formula ?? sourceCell?.value ?? '';
+      if (sourceCell?.formula) {
+        setCellFormula(targetId, sourceCell.formula);
+      } else {
+        setCellValue(targetId, payload);
+      }
+      if (format) {
+        setCellFormat(targetId, format);
+      }
+      const rowId = table.rowData?.[targetRow]?.id;
+      const colId = table.columns?.[targetCol]?.id;
+      if (rowId && colId) {
+        updateCellValue(tableId, rowId, colId, payload);
+      }
+    });
+  }, [
+    selectionBounds,
+    selectionCellIds,
+    propTableId,
+    resolveLegacyTableId,
+    getTable,
+    addRow,
+    addColumn,
+    onRecordUndo,
+    getCell,
+    setCellValue,
+    setCellFormula,
+    getCellFormat,
+    setCellFormat,
+    updateCellValue,
+  ]);
+
+  const handleSort = useCallback(
+    (direction: 'asc' | 'desc') => {
+      const anchorCell = activeCell ?? (selectionCellIds.length > 0 ? selectionCellIds[0] : null);
+      if (!anchorCell || !selectionBounds) return;
+      const tableId = propTableId ?? resolveLegacyTableId();
+      if (!tableId) return;
+      let table = getTable(tableId);
+      if (!table) return;
+      const { col: targetCol } = parseCellId(anchorCell);
+      while ((table.columns?.length || 0) <= targetCol) {
+        addColumn(tableId, { name: `Column ${(table.columns?.length || 0) + 1}` });
+        table = getTable(tableId);
+        if (!table) return;
+      }
+      const columnId = table.columns?.[targetCol]?.id;
+      if (!columnId) return;
+      const rows = table.rowData || [];
+      if (!rows.length) return;
+
+      const rangeStart = Math.min(
+        Math.max(0, selectionBounds.minRow),
+        rows.length - 1,
+      );
+      const rangeEnd = Math.min(
+        Math.max(0, selectionBounds.maxRow),
+        rows.length - 1,
+      );
+      if (rangeEnd <= rangeStart) return;
+
+      const normalizeValue = (value: unknown) => {
+        if (value === null || value === undefined) {
+          return { type: 2 as const, value: '' };
+        }
+        if (typeof value === 'number') {
+          return { type: 0 as const, value };
+        }
+        if (typeof value === 'string') {
+          const trimmed = value.trim();
+          if (trimmed === '') {
+            return { type: 2 as const, value: '' };
+          }
+          const numeric = Number(trimmed);
+          if (!Number.isNaN(numeric)) {
+            return { type: 0 as const, value: numeric };
+          }
+          return { type: 1 as const, value: trimmed.toLowerCase() };
+        }
+        return { type: 1 as const, value: String(value).toLowerCase() };
+      };
+
+      const compareRows = (a: typeof rows[0], b: typeof rows[0]) => {
+        const keyA = normalizeValue(a?.values?.[columnId]);
+        const keyB = normalizeValue(b?.values?.[columnId]);
+        if (keyA.type !== keyB.type) {
+          return keyA.type - keyB.type;
+        }
+        if (typeof keyA.value === 'number' && typeof keyB.value === 'number') {
+          return keyA.value - keyB.value;
+        }
+        const textA = String(keyA.value);
+        const textB = String(keyB.value);
+        if (textA < textB) return -1;
+        if (textA > textB) return 1;
+        return 0;
+      };
+
+      const targetRows = rows.slice(rangeStart, rangeEnd + 1);
+      const sortedRangeRows = [...targetRows]
+        .map((row, index) => ({ row, index: rangeStart + index }))
+        .sort((a, b) => {
+          const cmp = compareRows(a.row, b.row);
+          if (cmp === 0) return a.index - b.index;
+          return direction === 'asc' ? cmp : -cmp;
+        })
+        .map(({ row }) => row);
+
+      if (sortedRangeRows.every((row, idx) => row?.id === targetRows[idx]?.id)) return;
+
+      const nextRows = [...rows];
+      sortedRangeRows.forEach((row, offset) => {
+        nextRows[rangeStart + offset] = row;
+      });
+
+      onRecordUndo?.();
+      updateData(tableId, (current) => ({
+        rowData: nextRows,
+        rows: Math.max(nextRows.length, current?.rows || 0),
+        version: (current?.version || 1) + 1,
+      }));
+    },
+    [
+      activeCell,
+      selectionCellIds,
+      selectionBounds,
+      propTableId,
+      resolveLegacyTableId,
+      getTable,
+      addColumn,
+      updateData,
+      onRecordUndo,
+    ],
+  );
+
+  const handleResetColumnWidth = useCallback(() => {
+    if (!selectionCellIds.length) return;
+    onRecordUndo?.();
+    const uniqueCols = new Set<number>();
+    selectionCellIds.forEach((id) => {
+      uniqueCols.add(parseCellId(id).col);
+    });
+    uniqueCols.forEach((col) => {
+      setColumnWidth(col, 120);
+    });
+  }, [selectionCellIds, onRecordUndo, setColumnWidth]);
+
+  const contextPaletteCoreActions = useMemo<ContextActionItem[]>(() => [
+    {
+      id: 'sheet-core-copy',
+      label: 'Copy',
+      icon: <Copy size={16} />,
+      onClick: () => {
+        void copySelectionToClipboard();
+      },
+    },
+    {
+      id: 'sheet-core-duplicate',
+      label: 'Duplicate',
+      icon: <CopyPlus size={16} />,
+      onClick: handleDuplicateSelection,
+    },
+    {
+      id: 'sheet-core-delete',
+      label: 'Delete',
+      icon: <Trash2 size={16} />,
+      onClick: handleDeleteSelection,
+    },
+  ], [copySelectionToClipboard, handleDuplicateSelection, handleDeleteSelection]);
+
+  const contextPaletteContextActions = useMemo<ContextActionItem[]>(() => {
+    if (selectionCellIds.length <= 1) {
+      return [
+        {
+          id: 'sheet-ctx-number-format',
+          label: 'Number format',
+          icon: <Type size={16} />,
+          onClick: handleNumberFormat,
+        },
+        {
+          id: 'sheet-ctx-clear-cell',
+          label: 'Clear cell',
+          icon: <Eraser size={16} />,
+          onClick: handleClearCell,
+        },
+      ];
+    }
+    return [
+      {
+        id: 'sheet-ctx-sum',
+        label: 'Sum',
+        icon: <Sigma size={16} />,
+        onClick: () => applyAggregate('SUM'),
+        disabled: !selectionHasNumeric,
+      },
+      {
+        id: 'sheet-ctx-average',
+        label: 'Average',
+        icon: <Divide size={16} />,
+        onClick: () => applyAggregate('AVERAGE'),
+        disabled: !selectionHasNumeric,
+      },
+      {
+        id: 'sheet-ctx-count',
+        label: 'Count',
+        icon: <Hash size={16} />,
+        onClick: () => applyAggregate('COUNT'),
+      },
+      {
+        id: 'sheet-ctx-merge',
+        label: 'Merge',
+        icon: <Columns size={16} />,
+        onClick: handleMerge,
+        disabled: !selectionIsRange || selectionHasMerged,
+      },
+      {
+        id: 'sheet-ctx-clear',
+        label: 'Clear',
+        icon: <Eraser size={16} />,
+        onClick: handleDeleteSelection,
+      },
+    ];
+  }, [
+    selectionCellIds.length,
+    handleNumberFormat,
+    handleClearCell,
+    selectionHasNumeric,
+    applyAggregate,
+    handleMerge,
+    selectionIsRange,
+    selectionHasMerged,
+    handleDeleteSelection,
+  ]);
+
+  const contextPaletteOverflowActions = useMemo<ContextActionItem[]>(() => [
+    {
+      id: 'sheet-overflow-sort-asc',
+      label: 'Sort ascending',
+      icon: <SortAsc size={16} />,
+      onClick: () => handleSort('asc'),
+    },
+    {
+      id: 'sheet-overflow-sort-desc',
+      label: 'Sort descending',
+      icon: <SortDesc size={16} />,
+      onClick: () => handleSort('desc'),
+    },
+    {
+      id: 'sheet-overflow-clear-formatting',
+      label: 'Clear formatting',
+      icon: <Eraser size={16} />,
+      onClick: handleClearFormatting,
+    },
+    {
+      id: 'sheet-overflow-reset-column-width',
+      label: 'Reset column width',
+      icon: <Columns size={16} />,
+      onClick: handleResetColumnWidth,
+    },
+  ], [
+    handleSort,
+    handleClearFormatting,
+    handleResetColumnWidth,
+  ]);
+
+  const paletteActions = useMemo(
+    () => ({
+      coreActions: contextPaletteCoreActions,
+      contextActions: contextPaletteContextActions,
+      overflowActions: contextPaletteOverflowActions,
+    }),
+    [contextPaletteCoreActions, contextPaletteContextActions, contextPaletteOverflowActions],
+  );
+
+  const showFrameRef = useRef<number | null>(null);
+  const cancelScheduledShow = useCallback(() => {
+    if (showFrameRef.current !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(showFrameRef.current);
+      showFrameRef.current = null;
+    }
+  }, []);
+  const prevSelectionCountRef = useRef(selectionCellIds.length);
+  const skipHideAfterContextMenuRef = useRef(false);
+  const rightClickContextKeyRef = useRef<string | null>(null);
+
+  const showPaletteForRect = useCallback(
+    (rect: ReturnType<typeof computeRectFromElements>) => {
+      if (!hasValidRect(rect)) return;
+      cancelScheduledShow();
+      const emitPalette = () => {
+        const actionCount =
+          paletteActions.coreActions.length +
+          paletteActions.contextActions.length +
+          paletteActions.overflowActions.length;
+        console.log('[SpreadsheetPalette] EMIT SHOW', rect, actionCount);
+        showContextActionPalette({
+          source: 'spreadsheet',
+          rect,
+          coreActions: paletteActions.coreActions,
+          contextActions: paletteActions.contextActions,
+          overflowActions: paletteActions.overflowActions,
+        });
+      };
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        showFrameRef.current = window.requestAnimationFrame(() => {
+          emitPalette();
+          showFrameRef.current = null;
+        });
+      } else {
+        emitPalette();
+      }
+    },
+    [cancelScheduledShow, paletteActions, showContextActionPalette],
+  );
+
+  const getSelectionBoundingRect = useCallback(() => {
+    if (typeof document === 'undefined') return null;
+    const focusedGrid =
+      document.querySelector<HTMLElement>('.canvas-block.is-focused .spreadsheet-grid-wrapper');
+    const searchRoot = focusedGrid ?? document;
+    const elements = Array.from(searchRoot.querySelectorAll<HTMLElement>('.spreadsheet-cell.is-selected'));
+    return computeRectFromElements(elements);
+  }, []);
+
+  useEffect(() => {
+    if (!selectionIsRange) {
+      cancelScheduledShow();
+    }
+  }, [selectionIsRange, cancelScheduledShow]);
+
+  useEffect(() => {
+    const prevCount = prevSelectionCountRef.current;
+    const shouldSkip = skipHideAfterContextMenuRef.current;
+    if (shouldSkip) {
+      skipHideAfterContextMenuRef.current = false;
+    } else if (selectionCellIds.length === 0 && prevCount > 0) {
+      hideContextActionPalette();
+    } else if (selectionCellIds.length === 1 && prevCount > 1) {
+      hideContextActionPalette();
+    }
+    prevSelectionCountRef.current = selectionCellIds.length;
+  }, [selectionCellIds.length, hideContextActionPalette]);
+
+  useEffect(() => {
+    if (!selectionIsRange) return;
+    if (typeof document === 'undefined') return;
+    let raf: number | null = null;
+    let attempts = 0;
+    const attemptToShow = () => {
+      const rect = getSelectionBoundingRect();
+      if (hasValidRect(rect)) {
+        showPaletteForRect(rect);
+        return;
+      }
+      attempts += 1;
+      if (attempts >= 3) return;
+      if (typeof window !== 'undefined') {
+        raf = window.requestAnimationFrame(attemptToShow);
+      }
+    };
+    attemptToShow();
+    return () => {
+      if (raf !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(raf);
+      }
+    };
+  }, [selectionIsRange, getSelectionBoundingRect, showPaletteForRect]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const handleContextMenu = (event: MouseEvent) => {
+      const target = event.target as HTMLElement;
+      const isSpreadsheet =
+        !!target.closest('.spreadsheet-grid-wrapper') || !!target.closest('.spreadsheet-cell');
+      if (!isSpreadsheet) return;
+      event.preventDefault();
+      const cell = target.closest('.spreadsheet-cell') as HTMLElement | null;
+      if (!cell) return;
+      const selectionRect =
+        selectionCellIds.length >= 2 && cell.classList.contains('is-selected')
+          ? getSelectionBoundingRect()
+          : computeRectFromElements([cell]);
+      if (!hasValidRect(selectionRect)) return;
+      const willCollapseToSingle =
+        selectionCellIds.length >= 2 && !cell.classList.contains('is-selected');
+      if (willCollapseToSingle) {
+        skipHideAfterContextMenuRef.current = true;
+      }
+      const isSingleCellContext = selectionCellIds.length <= 1;
+      const cellKey = cell.dataset.cellId ?? null;
+      rightClickContextKeyRef.current = isSingleCellContext ? cellKey : null;
+      showPaletteForRect(selectionRect);
+    };
+    document.addEventListener('contextmenu', handleContextMenu);
+    return () => {
+      document.removeEventListener('contextmenu', handleContextMenu);
+    };
+  }, [selectionCellIds.length, getSelectionBoundingRect, showPaletteForRect]);
+
+  useEffect(() => {
+    const contextKey = rightClickContextKeyRef.current;
+    if (!contextKey) return;
+    if (selectionCellIds.length !== 1) return;
+    if (selectionCellIds[0] === contextKey) return;
+    hideContextActionPalette();
+    rightClickContextKeyRef.current = null;
+  }, [selectionCellIds, hideContextActionPalette]);
+
+  useEffect(() => cancelScheduledShow, [cancelScheduledShow]);
+
+  return null;
+};

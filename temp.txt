@@ -1,0 +1,40 @@
+// RightPanel.tsx - FULLY WIRED to Insert Tables
+
+import React, { useState, useEffect } from 'react';
+import { useEditorStore, DocumentType } from '../../stores/editorStore';
+import { useSyncStatus, useReportEmbeds, useChartManagement } from '../../hooks/useDataIntegration';
+import { useDataStoreStore } from '../../stores/dataStoreStore';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Table,
+  BarChart3,
+  FileText,
+  RefreshCw,
+  CheckCircle2,
+  AlertCircle,
+  XCircle,
+  Plus,
+  Sparkles,
+  Download,
+  FileSpreadsheet,
+  Presentation as PresentationIcon,
+  Lightbulb,
+  Zap,
+  Settings,
+} from 'lucide-react';
+import './RightPanel.css';
+
+interface ActionButton {
+  id: string;
+  icon: React.ReactNode;
+  label: string;
+  description: string;
+  action: () => void;
+  variant: 'primary' | 'secondary' | 'success' | 'warning';
+  disabled?: boolean;
+}
+
+interface RightPanelProps {
+  isOpen: boolean;
+  onToggle: () => void;

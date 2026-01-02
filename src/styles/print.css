@@ -1,0 +1,186 @@
+/* print.css - Professional Print Styles for EZWrite */
+
+@media print {
+  /* ============================================
+     HIDE ALL UI ELEMENTS
+     ============================================ */
+  
+  /* Top bar and navigation */
+  .topbar-container,
+  .document-tabs,
+  
+  /* Toolbars */
+  .quick-format-toolbar,
+  .floating-toolbar,
+  
+  /* Sidebars */
+  .ai-assistant-panel,
+  .table-of-contents,
+  
+  /* Modal and overlays */
+  .command-palette,
+  .topbar-modal-overlay,
+  .topbar-modal,
+  
+  /* Buttons */
+  button,
+  .topbar-btn,
+  
+  /* Any navigation */
+  nav,
+  header:not(.editor-page *) {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  /* ============================================
+     RESET BODY AND HTML
+     ============================================ */
+  
+  body,
+  html {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: white !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  /* ============================================
+     SHOW ONLY EDITOR CONTENT
+     ============================================ */
+  
+  /* Main app container */
+  .app,
+  .h-screen,
+  .flex,
+  .flex-col {
+    display: block !important;
+    height: auto !important;
+    background: white !important;
+    overflow: visible !important;
+  }
+
+  /* Editor containers */
+  .editor-container-with-ai,
+  .editor-main-area,
+  .editor-scroll-container,
+  .editor-pages-wrapper,
+  .editor-content,
+  .editor-content-wrapper {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    background: white !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+  }
+
+  /* ============================================
+     PAGE FORMATTING
+     ============================================ */
+  
+  .editor-page {
+    width: 100% !important;
+    max-width: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    page-break-after: always;
+    margin: 0 !important;
+    padding: 1in !important;
+    position: relative;
+    background: white !important;
+    counter-increment: page;
+    display: block !important;
+  }
+
+  .editor-page:last-child {
+    page-break-after: auto;
+  }
+
+  /* ============================================
+     PAGE NUMBERS
+     ============================================ */
+  
+  .editor-page::after {
+    content: "Page " counter(page);
+    position: fixed;
+    bottom: 0.5in;
+    right: 0.5in;
+    font-size: 10pt;
+    color: #666;
+    font-family: Arial, sans-serif;
+  }
+
+  /* ============================================
+     PAGE SETTINGS
+     ============================================ */
+  
+  @page {
+    size: letter;
+    margin: 0;
+  }
+
+  /* Reset page counter */
+  body {
+    counter-reset: page;
+  }
+
+  /* ============================================
+     CONTENT FORMATTING
+     ============================================ */
+  
+  .ProseMirror {
+    color: black !important;
+    background: white !important;
+    display: block !important;
+    width: 100% !important;
+  }
+
+  .ProseMirror * {
+    color: inherit !important;
+  }
+
+  /* Prevent orphans and widows */
+  .ProseMirror p,
+  .ProseMirror li {
+    orphans: 3;
+    widows: 3;
+  }
+
+  /* Keep headings with following content */
+  .ProseMirror h1,
+  .ProseMirror h2,
+  .ProseMirror h3 {
+    page-break-after: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* Don't break tables */
+  .ProseMirror table {
+    page-break-inside: avoid;
+  }
+
+  /* Don't break images */
+  .ProseMirror img {
+    page-break-inside: avoid;
+  }
+
+  /* ============================================
+     LINKS - Show URL after link text
+     ============================================ */
+  
+  .ProseMirror a::after {
+    content: " (" attr(href) ")";
+    font-size: 0.8em;
+    color: #666;
+  }
+
+  /* Don't show URL for anchor links */
+  .ProseMirror a[href^="#"]::after {
+    content: "";
+  }
+}

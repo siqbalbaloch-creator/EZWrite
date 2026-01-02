@@ -1,0 +1,334 @@
+/* ========================================= */
+/* EZWRITE COMPLETE STYLES - WITH VISIBLE TABS */
+/* ========================================= */
+
+/* Make sure DocumentTabs are visible */
+.document-tabs,
+.tab-bar {
+  display: flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+}
+
+/* ------------------------------- */
+/* EDITOR LAYOUT */
+/* ------------------------------- */
+
+.editor-container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+}
+
+/* Gray workspace */
+.editor-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 40px 20px;
+  background: #e8e8e8;
+}
+
+/* White paper page */
+.editor-page {
+  width: 8.5in;
+  min-height: 11in;
+  margin: 0 auto;
+  padding: 1in;
+  background: white;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+/* TipTap Editor */
+.ProseMirror {
+  min-height: 11in;
+  outline: none;
+  font-family: 'Times New Roman', Times, serif;
+  font-size: 12pt;
+  line-height: 1.6;
+  color: #000;
+}
+
+/* Typography */
+.ProseMirror p { margin: 0 0 12pt 0; }
+.ProseMirror h1 { font-size: 24pt; font-weight: bold; margin: 24pt 0 12pt 0; }
+.ProseMirror h2 { font-size: 18pt; font-weight: bold; margin: 18pt 0 9pt 0; }
+.ProseMirror h3 { font-size: 14pt; font-weight: bold; margin: 14pt 0 7pt 0; }
+
+/* VERY Subtle Page Break */
+.ProseMirror .page-break {
+  position: relative;
+  margin: 20px 0;
+  height: 0;
+  border-top: 1px dashed #e5e7eb;
+  page-break-after: always;
+}
+
+.ProseMirror .page-break::after {
+  content: attr(data-page);
+  position: absolute;
+  right: 0;
+  top: -10px;
+  font-size: 8px;
+  color: #d1d5db;
+  font-family: system-ui, sans-serif;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.ProseMirror .page-break:hover::after {
+  opacity: 1;
+  color: #9ca3af;
+}
+
+/* Lists */
+.ProseMirror ul, .ProseMirror ol { padding-left: 30px; margin: 0 0 12pt 0; }
+.ProseMirror li { margin: 0 0 6pt 0; }
+
+/* Images */
+.ProseMirror img { max-width: 100%; height: auto; display: block; margin: 12pt 0; }
+
+/* Links */
+.ProseMirror a { color: #0066cc; text-decoration: underline; cursor: pointer; }
+
+/* Formatting */
+.ProseMirror strong, .ProseMirror b { font-weight: bold; }
+.ProseMirror em, .ProseMirror i { font-style: italic; }
+.ProseMirror u { text-decoration: underline; }
+.ProseMirror mark { background-color: yellow; padding: 2px 0; }
+
+/* Placeholder */
+.ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: #adb5bd;
+  pointer-events: none;
+  height: 0;
+}
+
+/* Selection */
+.ProseMirror ::selection { background: rgba(59, 130, 246, 0.3); }
+
+/* Scrollbar */
+.editor-content::-webkit-scrollbar { width: 10px; }
+.editor-content::-webkit-scrollbar-track { background: #e8e8e8; }
+.editor-content::-webkit-scrollbar-thumb { background: #cbd5e0; border-radius: 5px; }
+
+/* ------------------------------- */
+/* FLOATING TOOLBAR - ULTRA COMPACT */
+/* ------------------------------- */
+
+.floating-toolbar {
+  position: fixed !important;
+  z-index: 9999 !important;
+  animation: fadeIn 80ms ease-in;
+  pointer-events: auto;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateX(-50%) translateY(-3px); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+.floating-toolbar-content {
+  background: white;
+  border: 1px solid #d1d5db;
+  border-radius: 5px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+  padding: 1px;
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+
+.floating-toolbar-btn {
+  background: none;
+  border: none;
+  padding: 3px 5px;
+  border-radius: 3px;
+  cursor: pointer;
+  color: #374151;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.08s;
+  font-size: 12px;
+  font-weight: 500;
+  min-width: 24px;
+  height: 24px;
+}
+
+.floating-toolbar-btn:hover {
+  background: #f3f4f6;
+  color: #1f2937;
+}
+
+.floating-toolbar-btn.active {
+  background: #dbeafe;
+  color: #2563eb;
+}
+
+.floating-toolbar-divider {
+  width: 1px;
+  height: 14px;
+  background: #e5e7eb;
+  margin: 0 1px;
+}
+
+.floating-toolbar-ai {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%) !important;
+  color: white !important;
+  padding: 3px 7px !important;
+  font-weight: 600;
+  font-size: 11px;
+  margin-left: 1px;
+  height: 24px !important;
+}
+
+.floating-toolbar-ai:hover {
+  background: linear-gradient(135deg, #5a67d8 0%, #6b46c1 100%) !important;
+}
+
+/* AI Popup */
+.ai-popup {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  background: white;
+  border: 1px solid #d1d5db;
+  border-radius: 5px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
+  padding: 2px;
+  min-width: 160px;
+  z-index: 10000;
+  animation: slideDown 100ms ease-out;
+}
+
+@keyframes slideDown {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.ai-popup-item {
+  padding: 5px 9px;
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 11px;
+  color: #374151;
+  transition: background 0.08s;
+  white-space: nowrap;
+}
+
+.ai-popup-item:hover {
+  background: #f3f4f6;
+}
+
+/* Print */
+@media print {
+  .editor-content { padding: 0; background: white; }
+  .editor-page { width: 100%; margin: 0; padding: 0; box-shadow: none; page-break-after: always; }
+  .ProseMirror .page-break { border: none !important; height: 0 !important; margin: 0 !important; }
+  .ProseMirror .page-break::after { display: none !important; }
+}
+/* --------------------------------------------- */
+/*  BLUE SELECTION OUTLINE FOR TABLE & IMAGE     */
+/* --------------------------------------------- */
+
+.ProseMirror-selectednode {
+  outline: 2px solid #4b9cff !important;
+  border-radius: 4px;
+}
+
+/* NodeView wrapper selection */
+.node-view.selected,
+.NodeViewWrapper.selected {
+  outline: 2px solid #4b9cff !important;
+  border-radius: 4px;
+}
+
+/* --------------------------------------------- */
+/*          IMAGE RESIZE HANDLES                 */
+/* --------------------------------------------- */
+
+.image-resize-wrapper {
+  position: relative;
+  display: inline-block;
+}
+
+.image-resize-handle {
+  width: 10px;
+  height: 10px;
+  background: #4b9cff;
+  border-radius: 50%;
+  position: absolute;
+  cursor: nwse-resize;
+  z-index: 10;
+}
+
+.image-resize-handle.top-left {
+  top: -5px;
+  left: -5px;
+}
+
+.image-resize-handle.top-right {
+  top: -5px;
+  right: -5px;
+}
+
+.image-resize-handle.bottom-left {
+  bottom: -5px;
+  left: -5px;
+}
+
+.image-resize-handle.bottom-right {
+  bottom: -5px;
+  right: -5px;
+}
+
+/* --------------------------------------------- */
+/*          TABLE RESIZE HANDLES                 */
+/* --------------------------------------------- */
+
+.table-wrapper {
+  position: relative;
+  display: inline-block;
+}
+
+.table-resize-handle {
+  width: 10px;
+  height: 10px;
+  background: #4b9cff;
+  border-radius: 50%;
+  position: absolute;
+  z-index: 20;
+}
+
+.table-resize-handle.top-left {
+  top: -5px;
+  left: -5px;
+  cursor: nwse-resize;
+}
+
+.table-resize-handle.top-right {
+  top: -5px;
+  right: -5px;
+  cursor: nesw-resize;
+}
+
+.table-resize-handle.bottom-left {
+  bottom: -5px;
+  left: -5px;
+  cursor: nesw-resize;
+}
+
+.table-resize-handle.bottom-right {
+  bottom: -5px;
+  right: -5px;
+  cursor: nwse-resize;
+}
+
+/* Table selected outline */
+.table-wrapper.selected {
+  outline: 2px solid #4b9cff !important;
+  border-radius: 3px;
+}

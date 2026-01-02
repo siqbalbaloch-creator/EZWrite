@@ -1,0 +1,247 @@
+/* Status Bar - Word Style */
+
+.status-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 40px;
+  
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  
+  background: #F8FAFC;
+  border-top: 1px solid #E2E8F0;
+  
+  font-size: 11px;
+  color: #64748B;
+  
+  z-index: 50;
+  user-select: none;
+}
+
+.status-bar.dark {
+  background: #1E293B;
+  border-top-color: #334155;
+  color: #94A3B8;
+}
+
+/* Status Sections */
+.status-section {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.status-item {
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.status-divider {
+  color: #CBD5E1;
+}
+
+.status-bar.dark .status-divider {
+  color: #475569;
+}
+
+/* Zoom Controls */
+.status-zoom {
+  gap: 8px;
+}
+
+.zoom-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  
+  color: #64748B;
+  cursor: pointer;
+  transition: all 150ms ease;
+}
+
+.status-bar.dark .zoom-btn {
+  color: #94A3B8;
+}
+
+.zoom-btn:hover:not(:disabled) {
+  background: #E2E8F0;
+  color: #0F172A;
+}
+
+.status-bar.dark .zoom-btn:hover:not(:disabled) {
+  background: #334155;
+  color: #F1F5F9;
+}
+
+.zoom-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Zoom Slider */
+.zoom-slider-container {
+  width: 100px;
+}
+
+.zoom-slider {
+  width: 100%;
+  height: 4px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: #E2E8F0;
+  border-radius: 2px;
+  outline: none;
+  cursor: pointer;
+}
+
+.status-bar.dark .zoom-slider {
+  background: #334155;
+}
+
+.zoom-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  background: #3B82F6;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: all 150ms ease;
+}
+
+.zoom-slider::-webkit-slider-thumb:hover {
+  background: #2563EB;
+  transform: scale(1.1);
+}
+
+.zoom-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  background: #3B82F6;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: all 150ms ease;
+}
+
+.zoom-slider::-moz-range-thumb:hover {
+  background: #2563EB;
+  transform: scale(1.1);
+}
+
+/* Zoom Level Button */
+.zoom-level {
+  position: relative;
+  padding: 4px 8px;
+  min-width: 50px;
+  
+  background: transparent;
+  border: 1px solid #E2E8F0;
+  border-radius: 4px;
+  
+  color: #64748B;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  
+  cursor: pointer;
+  transition: all 150ms ease;
+}
+
+.status-bar.dark .zoom-level {
+  border-color: #475569;
+  color: #94A3B8;
+}
+
+.zoom-level:hover,
+.zoom-level.active {
+  background: #E2E8F0;
+  border-color: #CBD5E1;
+  color: #0F172A;
+}
+
+.status-bar.dark .zoom-level:hover,
+.status-bar.dark .zoom-level.active {
+  background: #334155;
+  border-color: #475569;
+  color: #F1F5F9;
+}
+
+/* Zoom Menu */
+.zoom-menu {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  right: 0;
+  
+  min-width: 80px;
+  padding: 4px;
+  
+  background: white;
+  border: 1px solid #E2E8F0;
+  border-radius: 6px;
+  box-shadow: 
+    0 4px 6px -1px rgba(0, 0, 0, 0.1),
+    0 2px 4px -1px rgba(0, 0, 0, 0.06);
+  
+  z-index: 100;
+}
+
+.status-bar.dark .zoom-menu {
+  background: #1E293B;
+  border-color: #334155;
+  box-shadow: 
+    0 4px 6px -1px rgba(0, 0, 0, 0.4),
+    0 2px 4px -1px rgba(0, 0, 0, 0.3);
+}
+
+.zoom-menu-item {
+  width: 100%;
+  padding: 6px 12px;
+  
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  
+  color: #64748B;
+  font-size: 11px;
+  font-weight: 500;
+  text-align: left;
+  
+  cursor: pointer;
+  transition: all 150ms ease;
+}
+
+.status-bar.dark .zoom-menu-item {
+  color: #94A3B8;
+}
+
+.zoom-menu-item:hover {
+  background: #F1F5F9;
+  color: #0F172A;
+}
+
+.status-bar.dark .zoom-menu-item:hover {
+  background: #334155;
+  color: #F1F5F9;
+}
+
+.zoom-menu-item.active {
+  background: #EFF6FF;
+  color: #3B82F6;
+  font-weight: 600;
+}
+
+.status-bar.dark .zoom-menu-item.active {
+  background: #1E3A8A;
+  color: #60A5FA;
+}

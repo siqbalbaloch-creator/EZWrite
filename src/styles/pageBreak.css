@@ -1,0 +1,106 @@
+/* Page Break Styling for EZwrite Editor */
+
+/* Visual page break in editor */
+.ProseMirror .page-break {
+  page-break-after: always;
+  break-after: page;
+  margin: 20px 0;
+  border-top: 2px dashed #cbd5e0;
+  position: relative;
+  min-height: 20px;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+
+.ProseMirror .page-break:hover {
+  border-color: #3b82f6;
+}
+
+.ProseMirror .page-break span {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: white;
+  padding: 0 10px;
+  color: #9ca3af;
+  font-size: 12px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-weight: 500;
+  user-select: none;
+}
+
+.ProseMirror .page-break:hover span {
+  color: #3b82f6;
+}
+
+/* Handle page breaks in print and PDF export */
+@media print {
+  .page-break,
+  [data-type="page-break"],
+  div[data-type="page-break"] {
+    page-break-after: always !important;
+    break-after: page !important;
+    border: none !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+  
+  .page-break span,
+  [data-type="page-break"] span {
+    display: none !important;
+  }
+
+  /* Ensure clean page breaks */
+  .page-break::before,
+  .page-break::after,
+  [data-type="page-break"]::before,
+  [data-type="page-break"]::after {
+    content: none !important;
+  }
+}
+
+/* Additional print styling for better PDF output */
+@media print {
+  body {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  
+  /* Prevent orphans and widows */
+  p {
+    orphans: 3;
+    widows: 3;
+  }
+  
+  /* Keep headings with following content */
+  h1, h2, h3, h4, h5, h6 {
+    page-break-after: avoid;
+    break-after: avoid;
+  }
+  
+  /* Prevent images from breaking across pages */
+  img {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+  
+  /* Prevent list items from breaking */
+  li {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+}
+
+/* Ensure page breaks are selectable but not editable */
+.ProseMirror .page-break::selection {
+  background: rgba(59, 130, 246, 0.1);
+}
+
+/* Style for when page break node is selected */
+.ProseMirror .page-break.ProseMirror-selectednode {
+  border-color: #3b82f6;
+  background: rgba(59, 130, 246, 0.05);
+}

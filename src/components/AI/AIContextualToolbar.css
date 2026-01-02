@@ -1,0 +1,171 @@
+/* AIContextualToolbar.css */
+
+.ai-contextual-toolbar {
+  position: absolute;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  border-radius: 12px;
+  padding: 8px;
+  box-shadow: 0 8px 24px rgba(102, 126, 234, 0.4);
+  z-index: 1000;
+  min-width: 280px;
+  max-width: 400px;
+  animation: slideUpFade 200ms ease-out;
+  transform-origin: top center;
+}
+
+@keyframes slideUpFade {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ai-toolbar-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 8px;
+}
+
+.ai-toolbar-header .sparkle {
+  animation: sparkle 2s ease-in-out infinite;
+}
+
+@keyframes sparkle {
+  0%, 100% { 
+    opacity: 1;
+    transform: rotate(0deg) scale(1);
+  }
+  50% { 
+    opacity: 0.6;
+    transform: rotate(180deg) scale(1.1);
+  }
+}
+
+.ai-toolbar-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  color: white;
+  font-size: 13px;
+}
+
+.spinner-small {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-top-color: white;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.ai-toolbar-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-toolbar-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.15);
+  border: none;
+  border-radius: 8px;
+  color: white;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 150ms ease;
+  text-align: left;
+}
+
+.ai-toolbar-action:hover {
+  background: rgba(255, 255, 255, 0.25);
+  transform: translateX(4px);
+}
+
+.ai-toolbar-action:active {
+  transform: translateX(4px) scale(0.98);
+}
+
+.action-icon {
+  font-size: 16px;
+  min-width: 20px;
+  text-align: center;
+}
+
+.action-text {
+  flex: 1;
+}
+
+.ai-toolbar-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.2);
+  margin: 8px 0;
+}
+
+.ai-toolbar-quick {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+}
+
+.quick-action-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  background: rgba(255, 255, 255, 0.15);
+  border: none;
+  border-radius: 6px;
+  color: white;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 150ms ease;
+}
+
+.quick-action-btn:hover {
+  background: rgba(255, 255, 255, 0.25);
+  transform: translateY(-2px);
+}
+
+.quick-action-btn:active {
+  transform: translateY(0);
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+  .ai-contextual-toolbar {
+    min-width: 240px;
+    max-width: 320px;
+  }
+
+  .ai-toolbar-action {
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+}
+
+/* Dark mode (if needed) */
+.app.dark .ai-contextual-toolbar {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+}

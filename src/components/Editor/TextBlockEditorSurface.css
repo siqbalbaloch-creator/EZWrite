@@ -1,0 +1,10 @@
+.text-block-editor {
+  width: 100%;
+  min-height: 120px;
+}
+
+.text-block-editor .ProseMirror {
+  min-height: 120px;
+  line-height: 1.6;
+  color: #111827;
+}

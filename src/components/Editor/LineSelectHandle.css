@@ -1,0 +1,39 @@
+/* LineSelectHandle.css */
+
+.line-select-handle {
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 100;
+  color: #9ca3af; /* Gray-400 */
+  transition: all 0.15s ease;
+  opacity: 0;
+  animation: fadeIn 0.15s ease forwards;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 0.6;
+  }
+}
+
+.line-select-handle:hover {
+  opacity: 1 !important;
+  color: #6b7280; /* Gray-500 */
+  transform: translateY(-50%) scale(1.1);
+}
+
+.line-select-handle:active {
+  transform: translateY(-50%) scale(0.95);
+}
+
+/* Make sure editor container has relative positioning */
+.ProseMirror {
+  position: relative;
+}
