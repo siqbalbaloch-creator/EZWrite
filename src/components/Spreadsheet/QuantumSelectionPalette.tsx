@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   Copy,
   CopyPlus,
   Trash2,
@@ -13,7 +16,7 @@ import {
   Hash,
 } from 'lucide-react';
 import { getSpreadsheetStoreByBlockId } from '../../canvas/SpreadsheetStoreProvider';
-import { useSpreadsheetStore, parseCellId, getCellId } from '../../stores/spreadsheetStore';
+import { useSpreadsheetStore, parseCellId, getCellId, type CellFormat } from '../../stores/spreadsheetStore';
 import { useEditorStore } from '../../stores/editorStore';
 import { useDataStoreStore } from '../../stores/dataStoreStore';
 import { useContextActionPaletteController } from '../../components/ContextActionPaletteController';
@@ -73,6 +76,57 @@ const hasValidRect = (rect: ReturnType<typeof computeRectFromElements> | null) =
   Boolean(rect) &&
   rect.right - rect.left > 0 &&
   rect.bottom - rect.top > 0;
+
+const COLOR_PALETTE = [
+  { id: 'black', label: 'Black', value: '#111827' },
+  { id: 'gray', label: 'Gray', value: '#6B7280' },
+  { id: 'red', label: 'Red', value: '#EF4444' },
+  { id: 'green', label: 'Green', value: '#10B981' },
+  { id: 'blue', label: 'Blue', value: '#3B82F6' },
+  { id: 'orange', label: 'Orange', value: '#F97316' },
+];
+
+const NUMBER_FORMAT_OPTIONS: Array<{
+  id: string;
+  label: string;
+  format: CellFormat['numberFormat'];
+}> = [
+  { id: 'general', label: 'Number format: General', format: { type: 'general' } },
+  { id: 'percent', label: 'Number format: Percent', format: { type: 'percent', decimals: 0 } },
+  { id: 'decimal-0', label: 'Number format: 0 decimals', format: { type: 'decimal', decimals: 0 } },
+  { id: 'decimal-1', label: 'Number format: 1 decimal', format: { type: 'decimal', decimals: 1 } },
+  { id: 'decimal-2', label: 'Number format: 2 decimals', format: { type: 'decimal', decimals: 2 } },
+];
+
+const ALIGNMENT_OPTIONS: Array<{
+  id: string;
+  label: string;
+  align: CellFormat['align'];
+  icon: React.ReactNode;
+}> = [
+  {
+    id: 'sheet-overflow-align-left',
+    label: 'Align left',
+    align: 'left',
+    icon: <AlignLeft size={16} aria-hidden="true" />,
+  },
+  {
+    id: 'sheet-overflow-align-center',
+    label: 'Align center',
+    align: 'center',
+    icon: <AlignCenter size={16} aria-hidden="true" />,
+  },
+  {
+    id: 'sheet-overflow-align-right',
+    label: 'Align right',
+    align: 'right',
+    icon: <AlignRight size={16} aria-hidden="true" />,
+  },
+];
+
+const ColorSwatch: React.FC<{ color: string }> = ({ color }) => (
+  <span className="cap-color-swatch" aria-hidden="true" style={{ backgroundColor: color }} />
+);
 
 export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = ({
   sheetId,
@@ -149,33 +203,6 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
       if (recordUndo) onRecordUndo?.();
       ids.forEach((id) => {
         setCellStyle(id, style);
-      });
-    },
-    [activeCell, onRecordUndo, selectedCells, setCellStyle],
-  );
-
-  const applyNumberFormat = useCallback(
-    (type: 'general' | 'integer' | 'decimal' | 'currency' | 'percent') => {
-      const ids =
-        selectedCells.size > 0
-          ? selectedCells
-          : activeCell
-            ? new Set([activeCell])
-            : new Set<string>();
-      if (ids.size === 0) return;
-      onRecordUndo?.();
-      ids.forEach((id) => {
-        const decimals =
-          type === 'integer'
-            ? 0
-            : type === 'decimal'
-              ? 2
-              : type === 'percent'
-                ? 0
-                : type === 'currency'
-                  ? 2
-                  : undefined;
-        setCellStyle(id, { numberFormat: { type, decimals } });
       });
     },
     [activeCell, onRecordUndo, selectedCells, setCellStyle],
@@ -390,8 +417,8 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
   }, [selectionCellIds, setCellFormat, onRecordUndo]);
 
   const handleNumberFormat = useCallback(() => {
-    applyNumberFormat('general');
-  }, [applyNumberFormat]);
+    applyStyleToSelection({ numberFormat: { type: 'general' } });
+  }, [applyStyleToSelection]);
 
   const handleDuplicateSelection = useCallback(() => {
     if (!selectionBounds || selectionCellIds.length === 0) return;
@@ -643,7 +670,7 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
       },
       {
         id: 'sheet-ctx-clear',
-        label: 'Clear',
+        label: 'Clear contents',
         icon: <Eraser size={16} />,
         onClick: handleDeleteSelection,
       },
@@ -660,35 +687,73 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
     handleDeleteSelection,
   ]);
 
-  const contextPaletteOverflowActions = useMemo<ContextActionItem[]>(() => [
-    {
-      id: 'sheet-overflow-sort-asc',
-      label: 'Sort ascending',
-      icon: <SortAsc size={16} />,
-      onClick: () => handleSort('asc'),
-    },
-    {
-      id: 'sheet-overflow-sort-desc',
-      label: 'Sort descending',
-      icon: <SortDesc size={16} />,
-      onClick: () => handleSort('desc'),
-    },
-    {
-      id: 'sheet-overflow-clear-formatting',
-      label: 'Clear formatting',
-      icon: <Eraser size={16} />,
-      onClick: handleClearFormatting,
-    },
-    {
-      id: 'sheet-overflow-reset-column-width',
-      label: 'Reset column width',
-      icon: <Columns size={16} />,
-      onClick: handleResetColumnWidth,
-    },
-  ], [
+  const contextPaletteOverflowActions = useMemo<ContextActionItem[]>(() => {
+    const hasSelection = selectionCellIds.length > 0;
+    const numberFormatActions = NUMBER_FORMAT_OPTIONS.map((option) => ({
+      id: `sheet-overflow-number-format-${option.id}`,
+      label: option.label,
+      icon: <Type size={16} aria-hidden="true" />,
+      onClick: () => applyStyleToSelection({ numberFormat: option.format }),
+      disabled: !hasSelection,
+    }));
+    const alignmentActions = ALIGNMENT_OPTIONS.map((option) => ({
+      id: option.id,
+      label: option.label,
+      icon: option.icon,
+      onClick: () => applyStyleToSelection({ align: option.align }),
+      disabled: !hasSelection,
+    }));
+    const textColorActions = COLOR_PALETTE.map((color) => ({
+      id: `sheet-overflow-text-color-${color.id}`,
+      label: `Text color: ${color.label}`,
+      icon: <ColorSwatch color={color.value} />,
+      onClick: () => applyStyleToSelection({ color: color.value }),
+      disabled: !hasSelection,
+    }));
+    const fillColorActions = COLOR_PALETTE.map((color) => ({
+      id: `sheet-overflow-fill-color-${color.id}`,
+      label: `Fill color: ${color.label}`,
+      icon: <ColorSwatch color={color.value} />,
+      onClick: () => applyStyleToSelection({ backgroundColor: color.value }),
+      disabled: !hasSelection,
+    }));
+
+    return [
+      {
+        id: 'sheet-overflow-sort-asc',
+        label: 'Sort ascending',
+        icon: <SortAsc size={16} />,
+        onClick: () => handleSort('asc'),
+      },
+      {
+        id: 'sheet-overflow-sort-desc',
+        label: 'Sort descending',
+        icon: <SortDesc size={16} />,
+        onClick: () => handleSort('desc'),
+      },
+      ...numberFormatActions,
+      ...alignmentActions,
+      ...textColorActions,
+      ...fillColorActions,
+      {
+        id: 'sheet-overflow-clear-formatting',
+        label: 'Clear formatting',
+        icon: <Eraser size={16} />,
+        onClick: handleClearFormatting,
+      },
+      {
+        id: 'sheet-overflow-reset-column-width',
+        label: 'Reset column width',
+        icon: <Columns size={16} />,
+        onClick: handleResetColumnWidth,
+      },
+    ];
+  }, [
+    selectionCellIds.length,
     handleSort,
     handleClearFormatting,
     handleResetColumnWidth,
+    applyStyleToSelection,
   ]);
 
   const paletteActions = useMemo(

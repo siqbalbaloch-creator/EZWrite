@@ -9,7 +9,7 @@ import React, {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { ContextActionPalette, type ContextActionItem } from './ContextActionPalette';
+import { ContextActionPalette, type ContextActionItem, type OverflowGroupConfig } from './ContextActionPalette';
 import { type ContextActionPaletteSource } from './events';
 
 type PaletteRect = {
@@ -25,6 +25,7 @@ export interface ContextActionPaletteRequest {
   coreActions?: ContextActionItem[];
   contextActions?: ContextActionItem[];
   overflowActions?: ContextActionItem[];
+  overflowGroups?: OverflowGroupConfig[];
 }
 
 interface ContextActionPaletteControllerValue {
@@ -272,6 +273,7 @@ export const ContextActionPaletteController: React.FC<{ children: React.ReactNod
       coreActions={request?.coreActions}
       contextActions={request?.contextActions}
       overflowActions={request?.overflowActions}
+      overflowGroups={request?.overflowGroups}
       style={paletteStyle}
     />
   ) : null;

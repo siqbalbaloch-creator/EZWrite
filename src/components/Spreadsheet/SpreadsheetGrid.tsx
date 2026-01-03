@@ -2018,14 +2018,16 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                     className={`spreadsheet-column-header${isSelected ? ' is-selected' : ''}${isEditing ? ' is-editing' : ''}`}
                     tabIndex={-1}
                     onMouseDown={(e) => handleColumnHeaderMouseDown(col, e)}
-                    onClick={() => {
-                      if (colId) setSelectedColumnId(colId);
+                    onClick={(e) => {
+                      if (colId) {
+                        setSelectedColumnId(colId);
+                        if (e.detail >= 2) {
+                          startColumnRename(colId, colName);
+                        }
+                      }
                     }}
                     onFocus={() => {
                       if (colId) setSelectedColumnId(colId);
-                    }}
-                    onDoubleClick={() => {
-                      if (colId) startColumnRename(colId, colName);
                     }}
                     style={{
                       width: getColumnWidth(col),

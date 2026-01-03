@@ -6,12 +6,20 @@ export type TextFormattingAction =
   | 'bullet'
   | 'numbered'
   | 'clearFormatting'
+  | 'clearInlineFormatting'
   | 'alignLeft'
   | 'alignCenter'
   | 'alignRight'
+  | 'justify'
   | 'heading1'
   | 'heading2'
   | 'heading3'
+  | 'underline'
+  | 'strikethrough'
+  | 'subscript'
+  | 'superscript'
+  | 'increaseFontSize'
+  | 'decreaseFontSize'
   | 'clearParagraphFormatting';
 
 export const applyTextFormattingAction = (editor: Editor, action: TextFormattingAction) => {
@@ -22,6 +30,12 @@ export const applyTextFormattingAction = (editor: Editor, action: TextFormatting
     case 'italic':
       editor.chain().focus().toggleItalic().run();
       break;
+    case 'underline':
+      editor.chain().focus().toggleUnderline().run();
+      break;
+    case 'strikethrough':
+      editor.chain().focus().toggleStrike().run();
+      break;
     case 'bullet':
       editor.commands.toggleBulletList();
       break;
@@ -30,6 +44,9 @@ export const applyTextFormattingAction = (editor: Editor, action: TextFormatting
       break;
     case 'clearFormatting':
       editor.chain().focus().clearNodes().unsetAllMarks().run();
+      break;
+    case 'clearInlineFormatting':
+      editor.chain().focus().unsetColor().unsetHighlight().unsetFontSize().run();
       break;
     case 'alignLeft':
       editor.chain().focus().setTextAlign('left').run();
@@ -40,6 +57,9 @@ export const applyTextFormattingAction = (editor: Editor, action: TextFormatting
     case 'alignRight':
       editor.chain().focus().setTextAlign('right').run();
       break;
+    case 'justify':
+      editor.chain().focus().setTextAlign('justify').run();
+      break;
     case 'heading1':
       editor.chain().focus().setNode('heading', { level: 1 }).run();
       break;
@@ -48,6 +68,18 @@ export const applyTextFormattingAction = (editor: Editor, action: TextFormatting
       break;
     case 'heading3':
       editor.chain().focus().setNode('heading', { level: 3 }).run();
+      break;
+    case 'subscript':
+      editor.chain().focus().toggleSubscript().run();
+      break;
+    case 'superscript':
+      editor.chain().focus().toggleSuperscript().run();
+      break;
+    case 'increaseFontSize':
+      adjustFontSize(editor, 2);
+      break;
+    case 'decreaseFontSize':
+      adjustFontSize(editor, -2);
       break;
     case 'clearParagraphFormatting':
       editor
@@ -61,4 +93,14 @@ export const applyTextFormattingAction = (editor: Editor, action: TextFormatting
     default:
       break;
   }
+};
+
+const clampFontSize = (value: number) => Math.min(72, Math.max(8, value));
+
+const adjustFontSize = (editor: Editor, delta: number) => {
+  const fontSizeAttr = editor.getAttributes('textStyle').fontSize;
+  let current = fontSizeAttr ? parseFloat(fontSizeAttr) : 16;
+  if (Number.isNaN(current)) current = 16;
+  const next = clampFontSize(current + delta);
+  editor.chain().focus().setFontSize(`${next}px`).run();
 };

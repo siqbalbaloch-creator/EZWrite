@@ -1,7 +1,10 @@
 import React, {
   forwardRef,
   type CSSProperties,
+  useCallback,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -20,9 +23,54 @@ interface ContextActionPaletteProps {
   coreActions?: ContextActionItem[];
   contextActions?: ContextActionItem[];
   overflowActions?: ContextActionItem[];
+  overflowGroups?: OverflowGroupConfig[];
   style?: CSSProperties;
   className?: string;
 }
+
+export interface OverflowGroupConfig {
+  label?: string;
+  count: number;
+}
+
+interface OverflowGroup {
+  label?: string;
+  actions: ContextActionItem[];
+}
+
+const DEFAULT_OVERFLOW_GROUPS: OverflowGroupConfig[] = [
+  { label: 'Sorting', count: 2 },
+  { label: 'Number format', count: 5 },
+  { label: 'Alignment', count: 3 },
+  { label: 'Text color', count: 6 },
+  { label: 'Fill color', count: 6 },
+];
+
+const FALLBACK_GROUP_LABEL = 'Reset & Cleanup';
+
+const groupOverflowActions = (
+  actions: ContextActionItem[],
+  config?: OverflowGroupConfig[],
+): OverflowGroup[] => {
+  if (!actions.length) return [];
+  const groups: OverflowGroup[] = [];
+  const sourceConfig = (config && config.length ? config : DEFAULT_OVERFLOW_GROUPS).slice();
+  let index = 0;
+
+  sourceConfig.forEach((group) => {
+    if (index >= actions.length) return;
+    const slice = actions.slice(index, index + group.count);
+    if (slice.length === 0) return;
+    groups.push({ label: group.label, actions: slice });
+    index += group.count;
+  });
+
+  if (index < actions.length) {
+    groups.push({ label: FALLBACK_GROUP_LABEL, actions: actions.slice(index) });
+  }
+
+  return groups.length ? groups : [{ actions }];
+};
 
 export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPaletteProps>(
   function ContextActionPalette(
@@ -30,12 +78,14 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
       coreActions = [],
       contextActions = [],
       overflowActions = [],
+      overflowGroups,
       style,
       className,
     },
     ref,
   ) {
     const [isOverflowOpen, setIsOverflowOpen] = useState(false);
+    const [clipboardHasText, setClipboardHasText] = useState(false);
     const overflowMenuRef = useRef<HTMLDivElement | null>(null);
     const overflowTriggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -45,6 +95,39 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
       wrapperRef?: React.Ref<HTMLSpanElement>;
       wrapperClassName?: string;
     };
+
+    const refreshClipboardAvailability = useCallback(async () => {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+        setClipboardHasText(false);
+        return;
+      }
+      try {
+        const text = await navigator.clipboard.readText();
+        setClipboardHasText(Boolean(text?.trim()));
+      } catch {
+        setClipboardHasText(false);
+      }
+    }, []);
+
+    useEffect(() => {
+      refreshClipboardAvailability();
+      if (typeof document === 'undefined') {
+        return undefined;
+      }
+      const handleCopy = () => {
+        setClipboardHasText(true);
+        refreshClipboardAvailability();
+      };
+      const handleCut = () => {
+        refreshClipboardAvailability();
+      };
+      document.addEventListener('copy', handleCopy);
+      document.addEventListener('cut', handleCut);
+      return () => {
+        document.removeEventListener('copy', handleCopy);
+        document.removeEventListener('cut', handleCut);
+      };
+    }, [refreshClipboardAvailability]);
 
     const renderButton = (
       action: ContextActionItem,
@@ -86,10 +169,58 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
     const renderActions = (actions: ContextActionItem[]) =>
       actions.map((action) => renderButton(action));
 
-    const primaryActions = [...coreActions, ...contextActions];
+    const decoratedCoreActions = useMemo(
+      () =>
+        coreActions.map((action) => {
+          if (action.id === 'text-core-paste') {
+            return {
+              ...action,
+              disabled: !clipboardHasText,
+            };
+          }
+          return action;
+        }),
+      [coreActions, clipboardHasText],
+    );
+    const primaryActions = [...decoratedCoreActions, ...contextActions];
 
-    const toggleOverflow = () => setIsOverflowOpen((state) => !state);
-    const hideOverflow = () => setIsOverflowOpen(false);
+    const [activeOverflowGroup, setActiveOverflowGroup] = useState<number | null>(null);
+    const [submenuPlacement, setSubmenuPlacement] = useState<'right' | 'left'>('right');
+    const [submenuTop, setSubmenuTop] = useState(0);
+    const submenuRef = useRef<HTMLDivElement | null>(null);
+    const groupButtonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+    const closeTimerRef = useRef<number | null>(null);
+
+    const clearCloseTimeout = useCallback(() => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    }, []);
+
+    const hideOverflow = useCallback(() => {
+      clearCloseTimeout();
+      setIsOverflowOpen(false);
+      setActiveOverflowGroup(null);
+    }, [clearCloseTimeout]);
+
+    const scheduleClose = useCallback(() => {
+      clearCloseTimeout();
+      closeTimerRef.current = window.setTimeout(() => {
+        hideOverflow();
+      }, 220);
+    }, [clearCloseTimeout, hideOverflow]);
+
+    const toggleOverflow = () => {
+      if (isOverflowOpen) {
+        hideOverflow();
+        return;
+      }
+      clearCloseTimeout();
+      setIsOverflowOpen(true);
+      setActiveOverflowGroup(null);
+    };
+
     const [overflowMenuStyle, setOverflowMenuStyle] = useState<CSSProperties | null>(null);
 
     useEffect(() => {
@@ -117,6 +248,17 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
         document.removeEventListener('keydown', handleKeyDown);
       };
     }, [isOverflowOpen]);
+
+    useEffect(() => {
+      if (!isOverflowOpen) return;
+      refreshClipboardAvailability();
+    }, [isOverflowOpen, refreshClipboardAvailability]);
+
+    useEffect(() => {
+      return () => {
+        clearCloseTimeout();
+      };
+    }, [clearCloseTimeout]);
 
     useEffect(() => {
       if (!overflowActions.length) {
@@ -147,6 +289,32 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
       hideOverflow();
     };
 
+    const overflowGroupsData = useMemo(
+      () => groupOverflowActions(overflowActions, overflowGroups),
+      [overflowActions, overflowGroups],
+    );
+
+    useLayoutEffect(() => {
+      if (!isOverflowOpen || activeOverflowGroup === null) {
+        setSubmenuTop(0);
+        setSubmenuPlacement('right');
+        return;
+      }
+      const menuRect = overflowMenuRef.current?.getBoundingClientRect();
+      const button = groupButtonRefs.current.get(activeOverflowGroup);
+      const buttonRect = button?.getBoundingClientRect();
+      if (!menuRect || !buttonRect) return;
+      setSubmenuTop(buttonRect.top - menuRect.top);
+      const submenuWidth = submenuRef.current?.offsetWidth ?? 220;
+      const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : Infinity;
+      const shouldFlip = menuRect.right + submenuWidth + 8 > viewportWidth;
+      setSubmenuPlacement(shouldFlip ? 'left' : 'right');
+    }, [activeOverflowGroup, isOverflowOpen, overflowGroupsData.length]);
+
+    useEffect(() => {
+      groupButtonRefs.current.clear();
+    }, [overflowGroupsData.length]);
+
     const overflowTriggerElement = overflowActions.length
       ? renderButton(
           {
@@ -167,26 +335,63 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
       : null;
 
     const overflowMenuElement =
-      isOverflowOpen && overflowActions.length ? (
+      isOverflowOpen && overflowGroupsData.length ? (
         <div
           className="cap-overflow-menu"
           ref={overflowMenuRef}
           role="menu"
           style={overflowMenuStyle ?? undefined}
+          onMouseEnter={clearCloseTimeout}
+          onMouseLeave={scheduleClose}
         >
-          {overflowActions.map((action) => (
-            <button
-              key={action.id}
-              type="button"
-              className="cap-overflow-item"
-              onClick={() => handleOverflowItemClick(action)}
-              disabled={action.disabled}
-              role="menuitem"
+          <div className="cap-overflow-main-list">
+            {overflowGroupsData.map((group, groupIndex) => (
+              <button
+                key={`overflow-main-${groupIndex}`}
+                type="button"
+                className={`cap-overflow-main-item${
+                  activeOverflowGroup === groupIndex ? ' is-active' : ''
+                }`}
+                onClick={() => setActiveOverflowGroup(groupIndex)}
+                onMouseEnter={() => setActiveOverflowGroup(groupIndex)}
+                ref={(el) => {
+                  if (el) {
+                    groupButtonRefs.current.set(groupIndex, el);
+                  } else {
+                    groupButtonRefs.current.delete(groupIndex);
+                  }
+                }}
+              >
+                <span>{group.label ?? `Group ${groupIndex + 1}`}</span>
+                <span className="cap-overflow-group-chevron" aria-hidden="true">
+                  ›
+                </span>
+              </button>
+            ))}
+          </div>
+          {activeOverflowGroup !== null && overflowGroupsData[activeOverflowGroup] && (
+            <div
+              ref={submenuRef}
+              className={`cap-overflow-submenu cap-overflow-submenu-${submenuPlacement}`}
+              style={{ top: `${submenuTop}px` }}
+              onMouseEnter={clearCloseTimeout}
+              onMouseLeave={scheduleClose}
             >
-              <span className="cap-overflow-icon">{action.icon}</span>
-              <span className="cap-overflow-label">{action.label}</span>
-            </button>
-          ))}
+              {overflowGroupsData[activeOverflowGroup].actions.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  className="cap-overflow-item"
+                  onClick={() => handleOverflowItemClick(action)}
+                  disabled={action.disabled}
+                  role="menuitem"
+                >
+                  <span className="cap-overflow-icon">{action.icon}</span>
+                  <span className="cap-overflow-label">{action.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       ) : null;
 
