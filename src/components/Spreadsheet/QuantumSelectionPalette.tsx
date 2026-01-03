@@ -78,6 +78,7 @@ const hasValidRect = (rect: ReturnType<typeof computeRectFromElements> | null) =
   rect.bottom - rect.top > 0;
 
 const COLOR_PALETTE = [
+  { id: 'white', label: 'White', value: '#FFFFFF' },
   { id: 'black', label: 'Black', value: '#111827' },
   { id: 'gray', label: 'Gray', value: '#6B7280' },
   { id: 'red', label: 'Red', value: '#EF4444' },

@@ -50,6 +50,7 @@ const ColorSwatchIcon: React.FC<{ color?: string | null }> = ({ color }) => (
 );
 
 const TEXT_COLOR_OPTIONS = [
+  { id: 'text-color-white', label: 'Text color: White', value: '#FFFFFF' },
   { id: 'text-color-black', label: 'Text color: Black', value: '#111827' },
   { id: 'text-color-gray', label: 'Text color: Gray', value: '#6B7280' },
   { id: 'text-color-red', label: 'Text color: Red', value: '#EF4444' },
@@ -359,7 +360,6 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ editor }) => {
       }
       const rect = buildSelectionRect();
       if (!rect) {
-        controller.hideContextActionPalette();
         return;
       }
       selectionRangeRef.current = {

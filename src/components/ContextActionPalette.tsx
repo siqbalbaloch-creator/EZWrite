@@ -86,6 +86,7 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
   ) {
     const [isOverflowOpen, setIsOverflowOpen] = useState(false);
     const [clipboardHasText, setClipboardHasText] = useState(false);
+    const paletteRootRef = useRef<HTMLDivElement | null>(null);
     const overflowMenuRef = useRef<HTMLDivElement | null>(null);
     const overflowTriggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -189,34 +190,17 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
     const [submenuTop, setSubmenuTop] = useState(0);
     const submenuRef = useRef<HTMLDivElement | null>(null);
     const groupButtonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
-    const closeTimerRef = useRef<number | null>(null);
-
-    const clearCloseTimeout = useCallback(() => {
-      if (closeTimerRef.current !== null) {
-        window.clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-      }
-    }, []);
 
     const hideOverflow = useCallback(() => {
-      clearCloseTimeout();
       setIsOverflowOpen(false);
       setActiveOverflowGroup(null);
-    }, [clearCloseTimeout]);
-
-    const scheduleClose = useCallback(() => {
-      clearCloseTimeout();
-      closeTimerRef.current = window.setTimeout(() => {
-        hideOverflow();
-      }, 220);
-    }, [clearCloseTimeout, hideOverflow]);
+    }, []);
 
     const toggleOverflow = () => {
       if (isOverflowOpen) {
         hideOverflow();
         return;
       }
-      clearCloseTimeout();
       setIsOverflowOpen(true);
       setActiveOverflowGroup(null);
     };
@@ -229,6 +213,7 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
         const target = event.target as Node | null;
         if (!target) return;
         if (
+          paletteRootRef.current?.contains(target) ||
           overflowMenuRef.current?.contains(target) ||
           overflowTriggerRef.current?.contains(target)
         ) {
@@ -255,16 +240,10 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
     }, [isOverflowOpen, refreshClipboardAvailability]);
 
     useEffect(() => {
-      return () => {
-        clearCloseTimeout();
-      };
-    }, [clearCloseTimeout]);
-
-    useEffect(() => {
       if (!overflowActions.length) {
         hideOverflow();
       }
-    }, [overflowActions.length]);
+    }, [overflowActions.length, hideOverflow]);
 
     useEffect(() => {
       if (!isOverflowOpen) {
@@ -286,7 +265,6 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
     const handleOverflowItemClick = (action: ContextActionItem) => {
       if (action.disabled) return;
       action.onClick();
-      hideOverflow();
     };
 
     const overflowGroupsData = useMemo(
@@ -315,6 +293,19 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
       groupButtonRefs.current.clear();
     }, [overflowGroupsData.length]);
 
+    const setPaletteRef = useCallback(
+      (node: HTMLDivElement | null) => {
+        paletteRootRef.current = node;
+        if (!ref) return;
+        if (typeof ref === 'function') {
+          ref(node);
+          return;
+        }
+        (ref as React.MutableRefObject<HTMLDivElement | null>).current = node;
+      },
+      [ref],
+    );
+
     const overflowTriggerElement = overflowActions.length
       ? renderButton(
           {
@@ -336,14 +327,12 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
 
     const overflowMenuElement =
       isOverflowOpen && overflowGroupsData.length ? (
-        <div
-          className="cap-overflow-menu"
-          ref={overflowMenuRef}
-          role="menu"
-          style={overflowMenuStyle ?? undefined}
-          onMouseEnter={clearCloseTimeout}
-          onMouseLeave={scheduleClose}
-        >
+          <div
+            className="cap-overflow-menu"
+            ref={overflowMenuRef}
+            role="menu"
+            style={overflowMenuStyle ?? undefined}
+          >
           <div className="cap-overflow-main-list">
             {overflowGroupsData.map((group, groupIndex) => (
               <button
@@ -374,8 +363,6 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
               ref={submenuRef}
               className={`cap-overflow-submenu cap-overflow-submenu-${submenuPlacement}`}
               style={{ top: `${submenuTop}px` }}
-              onMouseEnter={clearCloseTimeout}
-              onMouseLeave={scheduleClose}
             >
               {overflowGroupsData[activeOverflowGroup].actions.map((action) => (
                 <button
@@ -397,7 +384,7 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
 
     return (
       <div
-        ref={ref}
+        ref={setPaletteRef}
         className={`context-action-palette ${className ?? ''}`}
         style={style}
         data-testid="context-action-palette"
