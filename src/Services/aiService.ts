@@ -322,6 +322,22 @@ ${documentContent}
   }
 
   // -------------------------------------------------------------------
+  // 2b) Execute a raw prompt (used for Insight generation)
+  // -------------------------------------------------------------------
+  async runPrompt(
+    prompt: string,
+    modelName: ModelName = "gpt-4o-mini",
+  ): Promise<string> {
+    const resp = await client.chat.completions.create({
+      model: modelName,
+      messages: [{ role: "user", content: prompt }],
+      temperature: 0.2,
+    });
+
+    return resp.choices[0].message?.content?.trim() || "";
+  }
+
+  // -------------------------------------------------------------------
   // 3) ChatGPT-style: prompt + uploaded files + current document
   //     ✅ Reads file contents and uses Chat Completions API
   // -------------------------------------------------------------------

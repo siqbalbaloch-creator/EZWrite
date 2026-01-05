@@ -26,6 +26,8 @@ export interface ContextActionPaletteRequest {
   contextActions?: ContextActionItem[];
   overflowActions?: ContextActionItem[];
   overflowGroups?: OverflowGroupConfig[];
+  portalRoot?: HTMLElement | null;
+  renderInBlock?: boolean;
 }
 
 interface ContextActionPaletteControllerValue {
@@ -132,11 +134,33 @@ const computeSpreadsheetPalettePosition = (
 const computePaletteStyle = (
   request: ContextActionPaletteRequest,
   paletteRect: DOMRect,
+  portalRect: DOMRect | null,
 ): CSSProperties => {
+  if (portalRect && request.renderInBlock) {
+    const maxLeft = Math.max(0, portalRect.width - paletteRect.width);
+    const centeredLeft = (portalRect.width - paletteRect.width) / 2;
+    const left = Math.min(Math.max(centeredLeft, 0), maxLeft);
+    return {
+      left,
+      top: 0,
+      position: 'absolute',
+      visibility: 'visible',
+      zIndex: 5,
+      ['--cap-translate-y' as any]: '-50%',
+    };
+  }
   const position =
     request.source === 'spreadsheet'
       ? computeSpreadsheetPalettePosition(request.rect, paletteRect)
       : computeTextPalettePosition(request.rect, paletteRect);
+  if (portalRect) {
+    return {
+      left: position.left - portalRect.left,
+      top: position.top - portalRect.top,
+      position: 'absolute',
+      visibility: 'visible',
+    };
+  }
   return {
     left: position.left,
     top: position.top,
@@ -220,7 +244,8 @@ export const ContextActionPaletteController: React.FC<{ children: React.ReactNod
         rafId = window.requestAnimationFrame(ensurePosition);
         return;
       }
-      const nextStyle = computePaletteStyle(request, paletteRect);
+      const portalRect = request.portalRoot?.getBoundingClientRect() ?? null;
+      const nextStyle = computePaletteStyle(request, paletteRect, portalRect);
       setPaletteStyle(nextStyle);
     };
 
@@ -291,7 +316,9 @@ export const ContextActionPaletteController: React.FC<{ children: React.ReactNod
   return (
     <ContextActionPaletteControllerContext.Provider value={value}>
       {children}
-      {portalRoot && paletteElement ? createPortal(paletteElement, portalRoot) : paletteElement}
+      {(request?.portalRoot ?? portalRoot) && paletteElement
+        ? createPortal(paletteElement, request?.portalRoot ?? portalRoot)
+        : paletteElement}
     </ContextActionPaletteControllerContext.Provider>
   );
 };

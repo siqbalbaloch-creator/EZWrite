@@ -1,59 +1,23 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { ChartBlockView } from './ChartBlock';
 import { SpreadsheetBlock } from './SpreadsheetBlock';
 import { EditorSurface } from '../editor/EditorSurface';
-import { TextActionHandler } from '../ai/previewTypes';
-import { TextContext } from './textContext';
-
-export type BlockType = 'spreadsheet' | 'text' | 'chart' | 'derived_table' | 'insight';
-
-export interface BaseBlock {
-  id: string;
-  type: BlockType;
-}
-
-export interface SpreadsheetViewBlock extends BaseBlock {
-  type: 'spreadsheet';
-  tableId: string;
-}
-
-export interface TextBlock extends BaseBlock {
-  type: 'text';
-  content: string;
-}
-
-export interface ChartBlock extends BaseBlock {
-  type: 'chart';
-  sourceTableId: string;
-}
-
-export interface DerivedTableBlock extends BaseBlock {
-  type: 'derived_table';
-  sourceTableId: string;
-}
-
-export interface InsightBlock extends BaseBlock {
-  type: 'insight';
-  sourceBlockId: string;
-}
-
-export interface CanvasSection {
-  id: string;
-  title: string;
-  order: number;
-  blocks: BaseBlock[];
-}
-
-export interface CanvasState {
-  sections: CanvasSection[];
-}
-
-export type BlockRenderer = (
-  block: BaseBlock,
-  options?: {
-    onTextContextChange?: (context: TextContext | null) => void;
-    onTextActionRegister?: (blockId: string, handler: TextActionHandler | null) => void;
-  },
-) => JSX.Element;
+import { DerivedTableBlockView } from './DerivedTableBlock';
+import { InsightBlockContainer } from './InsightBlockContainer';
+import {
+  registerDerivedTableBlock,
+  unregisterDerivedTableBlock,
+} from './derivedTableRegistry';
+import {
+  BaseBlock,
+  BlockRenderer,
+  BlockRendererOptions,
+  BlockType,
+  ChartBlock,
+  DerivedTableBlock,
+  InsightBlock,
+  SpreadsheetViewBlock,
+} from './blockTypes';
 
 const PlaceholderLayout: React.FC<{ children: React.ReactNode; label: string }> = ({
   children,
@@ -75,30 +39,58 @@ const renderTextBlock: BlockRenderer = (block, options) => (
 
 const renderChartBlock = (block: BaseBlock) => {
   const chartBlock = block as ChartBlock;
-  const source = chartBlock.sourceTableId || 'unassigned';
-  return (
-    <PlaceholderLayout label="Chart">
-      <p>Chart placeholder (source: {source})</p>
-    </PlaceholderLayout>
-  );
+  return <ChartBlockView block={chartBlock} />;
 };
 
-const renderDerivedTableBlock = (block: BaseBlock) => {
+const DerivedTableRegistryBridge: React.FC<{
+  block: DerivedTableBlock;
+  children: React.ReactNode;
+}> = ({ block, children }) => {
+  useEffect(() => {
+    registerDerivedTableBlock(block);
+    return () => {
+      unregisterDerivedTableBlock(block.id);
+    };
+  }, [block.id]);
+
+  useEffect(() => {
+    registerDerivedTableBlock(block);
+  }, [block]);
+
+  return <>{children}</>;
+};
+
+const renderDerivedTableBlock = (block: BaseBlock, options?: BlockRendererOptions) => {
   const derived = block as DerivedTableBlock;
-  const source = derived.sourceTableId || 'pending';
   return (
-    <PlaceholderLayout label="Derived table">
-      <p>Derived layout placeholder for {source}</p>
-    </PlaceholderLayout>
+    <DerivedTableRegistryBridge block={derived}>
+      <DerivedTableBlockView
+        block={derived}
+        onRequestDelete={() => options?.onBlockRequestDelete?.(derived.id)}
+        onRequestRegenerate={(intent) =>
+          options?.onBlockRequestRegenerate?.(derived.id, intent)
+        }
+      />
+    </DerivedTableRegistryBridge>
   );
 };
 
-const renderInsightBlock = (block: BaseBlock) => {
+const renderInsightBlock = (block: BaseBlock, options?: BlockRendererOptions) => {
   const insight = block as InsightBlock;
   return (
-    <PlaceholderLayout label="Insight">
-      <p>Insight derived from {insight.sourceBlockId || 'unknown source'}</p>
-    </PlaceholderLayout>
+    <InsightBlockContainer
+      block={insight}
+      onRequestDelete={
+        options?.onBlockRequestDelete
+          ? () => options.onBlockRequestDelete?.(insight.id)
+          : undefined
+      }
+      onRequestUpdate={
+        options?.onInsightUpdate
+          ? (updates) => options.onInsightUpdate?.(insight.id, updates)
+          : undefined
+      }
+    />
   );
 };
 

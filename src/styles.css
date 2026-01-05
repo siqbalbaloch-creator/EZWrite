@@ -201,6 +201,241 @@ body {
   font-style: italic;
 }
 
+.derived-table-block {
+  position: relative;
+  border-radius: 16px;
+  border: 1px solid rgba(148, 163, 184, 0.5);
+  padding: 16px;
+  background: #FAFAFB;
+  box-shadow: 0 8px 16px -6px rgba(15, 23, 42, 0.25);
+  transition: border 120ms ease, box-shadow 120ms ease;
+}
+
+.derived-table-block:hover {
+  border-color: rgba(100, 116, 139, 0.5);
+  box-shadow: 0 12px 24px -8px rgba(15, 23, 42, 0.35);
+}
+
+.derived-table-wrapper {
+  overflow-x: auto;
+}
+
+.derived-table-block-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  color: #0F172A;
+}
+
+.derived-table-block-table th,
+.derived-table-block-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.3);
+}
+
+.derived-table-block-table th {
+  font-weight: 700;
+  color: #475569;
+  font-size: 0.8rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.derived-table-block-placeholder {
+  border: 1px dashed rgba(100, 116, 139, 0.4);
+  border-radius: 12px;
+  padding: 20px;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 0.9rem;
+}
+
+.derived-table-block-meta {
+  margin-top: 12px;
+  display: flex;
+  gap: 16px;
+  font-size: 0.8rem;
+  color: #64748B;
+}
+
+.derived-table-meta-original {
+  opacity: 0.85;
+}
+
+.derived-table-intent-editor {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  position: relative;
+}
+
+.derived-table-intent-input {
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.6);
+  background: #ffffff;
+  padding: 8px 10px;
+  font-size: 0.9rem;
+  color: #0f172a;
+  font-family: inherit;
+  min-height: 60px;
+  padding-right: 40px;
+  resize: vertical;
+}
+
+.derived-table-intent-input:focus {
+  outline: 2px solid #2563EB;
+  border-color: #2563EB;
+}
+
+.derived-table-intent-cancel {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.derived-table-intent-cancel:hover {
+  color: #0F172A;
+}
+
+.derived-table-intent-hint {
+  font-size: 0.75rem;
+  color: #94a3B8;
+}
+
+.insight-block {
+  position: relative;
+  border-radius: 16px;
+  border: 1px solid rgba(148, 163, 184, 0.5);
+  padding: 16px;
+  background: #ffffff;
+  box-shadow: 0 8px 16px -8px rgba(15, 23, 42, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.insight-block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.insight-block-source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.insight-block-label {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #6b7280;
+}
+
+.insight-block-select {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  font-size: 0.8rem;
+  color: #111827;
+}
+
+.insight-block-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.insight-block-action {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid #d1d5db;
+  background: transparent;
+  color: #111827;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.insight-block-action:hover {
+  background: #f3f4f6;
+  border-color: #9ca3af;
+}
+
+.insight-block-action:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.insight-block-placeholder {
+  color: #6b7280;
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.insight-block-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.insight-block-status {
+  font-size: 0.75rem;
+  color: #6b7280;
+  min-height: 1rem;
+}
+
+.insight-block-status.is-hidden {
+  visibility: hidden;
+}
+
+.insight-block-content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.insight-block-content.is-loading {
+  opacity: 0.65;
+}
+
+.insight-block-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.insight-block-paragraph {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.5;
+  color: #1f2937;
+}
+
 .ProseMirror u {
   text-decoration: underline;
 }

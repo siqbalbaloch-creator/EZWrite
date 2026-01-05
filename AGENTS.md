@@ -1,0 +1,190 @@
+-- EZWRITE / QUANTUMSHEET — CODEX CONSTITUTION (LOCKED, NON-NEGOTIABLE)
+-- Purpose: This document is the single source of truth for product vision, UX doctrine,
+-- architecture boundaries, and phase locks. Codex must comply with it at all times.
+--
+-- Operating rule:
+-- 1) Read and obey this constitution before making any changes.
+-- 2) Do not reinterpret it. Do not “improve” it. Do not redesign.
+-- 3) If a request conflicts with this constitution, DO NOT implement it; propose the closest aligned alternative.
+-- 4) Prefer small, surgical changes. Protect all previously working behavior.
+
+--------------------------------------------------------------------------------
+-- 1) PRODUCT IDENTITY & VISION (LOCKED)
+--------------------------------------------------------------------------------
+-- EZWrite / QuantumSheet is a calm, AI-native, single-canvas workspace that replaces:
+-- Excel + Word + PowerPoint for professional, compliance-grade workflows.
+--
+-- Core philosophy (NON-NEGOTIABLE):
+-- - One continuous canvas (no modes, no app switching)
+-- - Blocks coexist: Text, Spreadsheet, Chart, Derived Table, Insight (and later Presentation)
+-- - AI is quiet, contextual, optional; never interrupts
+-- - Users should not think about tools, only intent
+-- - Zero copy-paste: data, narrative, and insights live together
+-- - Designed for business, accreditation, executive reporting
+-- - NOT a Notion clone, NOT an Excel clone, NOT chat-first
+
+--------------------------------------------------------------------------------
+-- 2) CANVAS UX PRINCIPLES (LOCKED)
+--------------------------------------------------------------------------------
+-- Canvas:
+-- - Infinite vertical canvas
+-- - Horizontal expansion allowed only inside blocks (e.g., spreadsheet grid)
+-- - Sections are semantic (Overview / Analysis / Evidence etc.)
+-- - Blocks live inside sections
+-- - Avoid popups/modals unless absolutely necessary
+-- - If user focuses on one block type, other blocks must not “get in the way”
+--   (no interference, no accidental dismissal/stealing focus, no noisy overlays)
+
+--------------------------------------------------------------------------------
+-- 3) AI DOCTRINE (LOCKED)
+--------------------------------------------------------------------------------
+-- AI behavior:
+-- - Never interrupts
+-- - Suggests only when selection/context exists and suggestions are meaningful
+-- - Suggestions live in:
+--   (1) Left AI Panel (primary)
+--   (2) Contextual Command Palette (secondary)
+-- - User always accepts/rejects AI actions
+--
+-- Important staging:
+-- - In early phases, deterministic behavior is preferred to avoid hidden “magic”
+-- - AI-driven transformations are introduced only when data contracts are stable
+
+--------------------------------------------------------------------------------
+-- 4) CONTEXT ACTION PALETTE SYSTEM (CRITICAL, LOCKED)
+--------------------------------------------------------------------------------
+-- The Context Action Palette is a single unified UI component used across block types.
+--
+-- Appearance:
+-- - Floating pill near selection (never randomly centered)
+-- - Small, compact, professional
+-- - Same visual language everywhere
+-- - One horizontal row of buttons
+-- - Buttons grouped logically
+-- - Overflow handled via “…” INSIDE the pill as a normal button sibling
+-- - Palette padding + overflow hidden; never let last button escape
+--
+-- Behavior (LOCKED):
+-- - Appears on:
+--   - Text selection
+--   - Spreadsheet multi-cell selection
+--   - Spreadsheet right-click on a cell
+-- - Disappears only when:
+--   - Clicking outside the current block
+--   - Clicking outside the palette
+--   - Pressing Escape
+-- - Must NOT disappear when clicking buttons inside it
+-- - Palette and overflow submenus must behave like MS Word:
+--   - Once opened, the overflow menu stays open while user clicks multiple actions
+--   - Only closes when user clicks outside palette/menus or presses Escape
+--
+-- Structure (LOCKED):
+-- - Overflow “…” is a normal button (not special-cased)
+-- - If overflow has zero items, the overflow button should NOT appear (avoid useless UI)
+
+--------------------------------------------------------------------------------
+-- 5) PALETTE ARCHITECTURE (LOCKED)
+--------------------------------------------------------------------------------
+-- Rule: Emitters emit. Controller renders. Palette displays.
+-- No file except the controller renders palette UI.
+--
+-- Key files (conceptual):
+-- - ContextActionPalette.tsx              => THE ONLY palette UI
+-- - ContextActionPaletteController.tsx    => visibility/positioning/dismissal; source-neutral
+-- - CommandPalette.tsx                   => Text emitter ONLY (emits; does not render UI)
+-- - QuantumSelectionPalette.tsx          => Spreadsheet emitter ONLY (emits; does not render UI)
+
+--------------------------------------------------------------------------------
+-- 6) LOCKED COMPLETED WORK (DO NOT REGRESS)
+--------------------------------------------------------------------------------
+-- 6.1 Text Palette (LOCKED)
+-- - Main row contains the high-frequency actions: Bold / Italic / Underline / Bullets / Numbers
+-- - Overflow contains grouped submenus and stays open during multi-click usage
+-- - Tooltips exist on action buttons (calm, professional)
+-- - Paste is enabled ONLY when something has been copied (via Copy button or Ctrl/Cmd+C)
+-- - Text palette must continue to appear correctly when switching Text <-> Spreadsheet blocks
+--
+-- 6.2 Spreadsheet Palette (LOCKED)
+-- - Appears only on multi-cell selection OR right-click on a cell (not on single left-click)
+-- - Row selection and column selection work (including shift-extend) and reuse rectangular range model
+-- - Sorting works in-place (does not push results into adjacent cells)
+-- - Aggregate icons (Average/Count) are sane/professional (no weird glyphs)
+-- - Palette position is consistent across multiple spreadsheet blocks
+-- - Palette remains open while using overflow menus; closes only on outside click or Escape
+--
+-- 6.3 Spreadsheet Stability (LOCKED)
+-- - Multiple spreadsheet blocks can exist without crashing
+-- - Selection logic does not produce phantom multi-selection on simple click
+-- - Header stickiness (if implemented) must remain correct; do not reintroduce scroll/transform bugs
+-- - Cosmetic grid borders are low-priority and must not trigger refactors
+
+--------------------------------------------------------------------------------
+-- 7) DERIVED TABLES (PHASE 3 LOCKS)
+--------------------------------------------------------------------------------
+-- Derived Table definition (LOCKED):
+-- - Derived tables are read-only analytical summaries, NOT spreadsheets
+-- - Their default UI may be “Column | Summary” with metadata such as:
+--   source range, row count, samples, min/max/average, etc.
+-- - Regenerate must rehydrate from live spreadsheet store (no stale summaries)
+-- - Intent editor exists with:
+--   - ESC to close
+--   - Cancel “×” button
+-- - IMPORTANT: In Phase 3, intent is stored metadata ONLY and does NOT transform the table yet
+--   (intent execution is deferred to a later dedicated phase)
+
+--------------------------------------------------------------------------------
+-- 8) CHARTS (PHASE 3 LOCKS)
+--------------------------------------------------------------------------------
+-- Charts:
+-- - Are blocks created via Add Block -> Chart
+-- - Chart has a Source dropdown to bind to a data source
+-- - Chart source dropdown must show human-readable names (no generic “Derived table block”)
+-- - Derived tables may be chartable or non-chartable:
+--   - Non-chartable must be explicitly labeled in dropdown (e.g., “(Not chartable)”)
+--   - Selecting non-chartable shows a calm message in chart area:
+--     “This summary can’t be visualized as a chart.”
+-- - Charts bind to derived table resolvedData (machine-readable data), never to narrative summary rows
+-- - Chart inference in Phase 3 is deterministic + structural; AI chart planning is explicitly deferred
+-- - Animations (subtle, one-time) on initial render and on type/source change:
+--   - Bar grows in, Line draws once, Pie reveals
+--   - No looping; no hover-triggered re-animations; respect reduced-motion
+
+--------------------------------------------------------------------------------
+-- 9) WHAT IS ALLOWED VS NOT ALLOWED (LOCKED)
+--------------------------------------------------------------------------------
+-- Allowed:
+-- - Incremental fixes
+-- - Localized refactors
+-- - Shared components/controllers that preserve current architecture
+-- - Bug fixes and polish within the current phase scope
+--
+-- NOT allowed:
+-- - Rewriting the app
+-- - Redesigning UI (colors, typography, shadows, global layout language)
+-- - Re-architecting stores mid-phase
+-- - Introducing parallel palette systems
+-- - Changing locked palette behavior or interaction rules
+-- - “Clever” AI behavior before data contracts are stable
+
+--------------------------------------------------------------------------------
+-- 10) DEVELOPMENT DISCIPLINE (MANDATORY PROCESS)
+--------------------------------------------------------------------------------
+-- - Do not redo things that are already working.
+-- - Do not broaden scope.
+-- - Implement the smallest change that solves the stated problem.
+-- - Preserve existing acceptance behaviors.
+-- - If a task risks regressions, isolate changes behind clear boundaries and avoid cross-cutting edits.
+-- - Always provide manual test steps specific to the change.
+-- - If a requirement conflicts with this constitution, explicitly refuse and propose the closest aligned alternative.
+
+--------------------------------------------------------------------------------
+-- 11) HIGH-LEVEL ROADMAP (REFERENCE ONLY)
+--------------------------------------------------------------------------------
+-- Phase 1: Command Palette Stabilization (DONE; LOCKED)
+-- Phase 2: Spreadsheet Maturity (IN PROGRESS; keep incremental)
+-- Phase 3: Derived Tables + Charts (DONE; LOCKED)
+-- Phase 4: Insight Blocks (planned)
+-- Phase 5: Intent Intelligence / AI-backed transformations (planned; replaces deterministic inference)
+-- Phase 6: AI Maturity + Templates + Presentation (planned)
+
+-- END OF CONSTITUTION

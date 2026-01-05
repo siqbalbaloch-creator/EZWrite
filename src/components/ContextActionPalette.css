@@ -1,4 +1,5 @@
 .context-action-palette {
+  --cap-translate-y: 0px;
   position: fixed;
   display: inline-flex;
   align-items: center;
@@ -11,6 +12,7 @@
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
   overflow: visible;
   padding: 6px;
+  transform: translateY(var(--cap-translate-y));
   animation: capFadeSlide 180ms ease-out;
   z-index: 9999;
 }
@@ -229,10 +231,10 @@
 @keyframes capFadeSlide {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(calc(var(--cap-translate-y) + 6px));
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(var(--cap-translate-y));
   }
 }

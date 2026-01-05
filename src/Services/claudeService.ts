@@ -388,6 +388,24 @@ ${documentContent}
   }
 
   // -------------------------------------------------------------------
+  // 2b) Execute a raw prompt (used for Insight generation)
+  // -------------------------------------------------------------------
+  async runPrompt(prompt: string): Promise<string> {
+    if (!client) {
+      throw new Error('Claude API not configured');
+    }
+
+    const response = await client.messages.create({
+      model: 'claude-sonnet-4-20250514',
+      max_tokens: 2000,
+      messages: [{ role: 'user', content: prompt }],
+    });
+
+    const text = response.content[0].type === 'text' ? response.content[0].text : '';
+    return text.trim();
+  }
+
+  // -------------------------------------------------------------------
   // 3) Inline completion suggestions (for ghost text)
   // -------------------------------------------------------------------
   async getInlineCompletion(

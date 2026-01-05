@@ -15,14 +15,14 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import './CanvasSectionRenderer.css';
 import { createPortal } from 'react-dom';
-import {
-  blockRegistry,
-  getBlockRenderer,
-  type BlockRenderer,
-  type BlockType,
-  type BaseBlock,
-  type CanvasSection,
-} from './blockRegistry';
+import { blockRegistry, getBlockRenderer } from './blockRegistry';
+import type {
+  BlockRenderer,
+  BlockType,
+  BaseBlock,
+  CanvasSection,
+  InsightBlock,
+} from './blockTypes';
 import { TextContext } from './textContext';
 import { TextActionHandler } from '../ai/previewTypes';
 import { GripVertical, Trash2 } from 'lucide-react';
@@ -49,6 +49,12 @@ interface CanvasSectionRendererProps {
   activeAddMenuSectionId?: string | null;
   onBlockTypeSelect?: (sectionId: string, type: BlockType) => void;
   onDeleteBlock?: (sectionId: string, blockId: string) => void;
+  onBlockRequestRegenerate?: (sectionId: string, blockId: string, intent?: string) => void;
+  onInsightUpdate?: (
+    sectionId: string,
+    blockId: string,
+    updates: Partial<InsightBlock> | ((block: InsightBlock) => InsightBlock),
+  ) => void;
   onReorderBlock?: (sectionId: string, from: number, to: number) => void;
   onTextContextChange?: (context: TextContext | null) => void;
   onTextActionRegister?: (blockId: string, handler: TextActionHandler | null) => void;
@@ -66,6 +72,12 @@ interface BlockItemProps {
   onTextContextChange?: (context: TextContext | null) => void;
   onTextActionRegister?: (blockId: string, handler: TextActionHandler | null) => void;
   onBlockPointerDown?: (block: BaseBlock) => void;
+  onBlockRequestRegenerate?: (sectionId: string, blockId: string, intent?: string) => void;
+  onInsightUpdate?: (
+    sectionId: string,
+    blockId: string,
+    updates: Partial<InsightBlock> | ((block: InsightBlock) => InsightBlock),
+  ) => void;
 }
 
 const BlockItem: React.FC<BlockItemProps> = ({
@@ -78,6 +90,8 @@ const BlockItem: React.FC<BlockItemProps> = ({
   onTextContextChange,
   onTextActionRegister,
   onBlockPointerDown,
+  onBlockRequestRegenerate,
+  onInsightUpdate,
 }) => {
   const {
     attributes,
@@ -163,6 +177,11 @@ const BlockItem: React.FC<BlockItemProps> = ({
           {renderer(block, {
             onTextContextChange,
             onTextActionRegister,
+            onBlockRequestDelete: (blockId) => onDeleteBlock?.(sectionId, blockId),
+            onBlockRequestRegenerate: (blockId, intent) =>
+              onBlockRequestRegenerate?.(sectionId, blockId, intent),
+            onInsightUpdate: (blockId, updates) =>
+              onInsightUpdate?.(sectionId, blockId, updates),
           })}
         </div>
       {portalHostRef.current &&
@@ -204,6 +223,8 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
   activeAddMenuSectionId,
   onBlockTypeSelect,
   onDeleteBlock,
+  onBlockRequestRegenerate,
+  onInsightUpdate,
   onReorderBlock,
   onTextContextChange,
   onTextActionRegister,
@@ -289,18 +310,20 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
                   {section.blocks.map((block) => {
                     const renderer = getBlockRenderer(block.type);
                     return (
-                      <BlockItem
-                        key={block.id}
-                        block={block}
-                        sectionId={section.id}
-                        renderer={renderer}
-                        onDeleteBlock={onDeleteBlock}
-                        focusedBlockId={focusedBlockId}
-                        onRequestFocus={handleBlockFocus}
-                        onTextContextChange={onTextContextChange}
-                        onTextActionRegister={onTextActionRegister}
-                        onBlockPointerDown={onBlockPointerDown}
-                      />
+            <BlockItem
+              key={block.id}
+              block={block}
+              sectionId={section.id}
+              renderer={renderer}
+              onDeleteBlock={onDeleteBlock}
+              onBlockRequestRegenerate={onBlockRequestRegenerate}
+              onInsightUpdate={onInsightUpdate}
+              focusedBlockId={focusedBlockId}
+              onRequestFocus={handleBlockFocus}
+              onTextContextChange={onTextContextChange}
+              onTextActionRegister={onTextActionRegister}
+              onBlockPointerDown={onBlockPointerDown}
+            />
                     );
                   })}
                 </div>

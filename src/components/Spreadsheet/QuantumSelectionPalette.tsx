@@ -14,6 +14,7 @@ import {
   SortDesc,
   Divide,
   Hash,
+  Table,
 } from 'lucide-react';
 import { getSpreadsheetStoreByBlockId } from '../../canvas/SpreadsheetStoreProvider';
 import { useSpreadsheetStore, parseCellId, getCellId, type CellFormat } from '../../stores/spreadsheetStore';
@@ -31,6 +32,7 @@ interface QuantumSelectionPaletteProps {
   suggestions?: Suggestion[];
   onRecordUndo?: () => void;
   onRegisterAggregateHandler?: (handler: ((fn: AggregateFn) => boolean) | null) => void;
+  onRequestCreateDerivedTable?: (request: DerivedTableRequest) => void;
 }
 
 const computeSelectionBounds = (selectedCells: Set<string>, activeCell: string | null) => {
@@ -134,6 +136,7 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
   tableId: propTableId,
   onRecordUndo,
   onRegisterAggregateHandler,
+  onRequestCreateDerivedTable,
 }) => {
   const { showContextActionPalette, hideContextActionPalette } =
     useContextActionPaletteController();
@@ -191,6 +194,81 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
       }),
     [selectionCellIds, getCell],
   );
+
+  const resolvedTableId = propTableId ?? resolveLegacyTableId();
+  const resolvedTable = resolvedTableId ? getTable(resolvedTableId) : null;
+
+  const selectionMatrix = useMemo(() => {
+    if (!resolvedTable || !selectionBounds) return [];
+    const values: Array<Array<string | number | boolean | null>> = [];
+    for (let row = selectionBounds.minRow; row <= selectionBounds.maxRow; row += 1) {
+      const rowEntry = resolvedTable.rowData?.[row];
+      const rowValues: Array<string | number | boolean | null> = [];
+      for (let col = selectionBounds.minCol; col <= selectionBounds.maxCol; col += 1) {
+        const columnId = resolvedTable.columns?.[col]?.id;
+        let cellValue: string | number | boolean | null = null;
+        if (rowEntry && columnId) {
+          cellValue = rowEntry.values?.[columnId] ?? null;
+        }
+        if ((cellValue === null || cellValue === undefined) && resolvedTable.cells) {
+          const key = getCellId(row, col);
+          cellValue = resolvedTable.cells[key]?.value ?? null;
+        }
+        rowValues.push(cellValue ?? null);
+      }
+      values.push(rowValues);
+    }
+    return values;
+  }, [resolvedTable, selectionBounds]);
+
+  const selectionColumnNames = useMemo(() => {
+    if (!resolvedTable || !selectionBounds) return [];
+    const names: string[] = [];
+    for (let col = selectionBounds.minCol; col <= selectionBounds.maxCol; col += 1) {
+      const column = resolvedTable.columns?.[col];
+      if (column?.name) {
+        names.push(column.name);
+        continue;
+      }
+      if (column?.id) {
+        names.push(column.id);
+        continue;
+      }
+      names.push(`Column ${col + 1}`);
+    }
+    return names;
+  }, [resolvedTable, selectionBounds]);
+
+  const selectionRange = useMemo(() => {
+    if (!selectionBounds) return null;
+    const start = getCellId(selectionBounds.minRow, selectionBounds.minCol);
+    const end = getCellId(selectionBounds.maxRow, selectionBounds.maxCol);
+    return start === end ? start : `${start}:${end}`;
+  }, [selectionBounds]);
+
+  const handleCreateDerivedTable = useCallback(() => {
+    if (!resolvedTableId || !selectionRange) return;
+    onRequestCreateDerivedTable?.({
+      blockId: sheetId,
+      tableId: resolvedTableId,
+      range: selectionRange,
+      columnNames: selectionColumnNames,
+      values: selectionMatrix,
+    });
+  }, [
+    onRequestCreateDerivedTable,
+    resolvedTableId,
+    selectionColumnNames,
+    selectionMatrix,
+    selectionRange,
+    sheetId,
+  ]);
+
+  const canCreateDerivedTable =
+    Boolean(onRequestCreateDerivedTable) &&
+    Boolean(resolvedTableId) &&
+    Boolean(selectionRange) &&
+    selectionMatrix.length > 0;
 
   const applyStyleToSelection = useCallback(
     (style: Record<string, unknown>, recordUndo = true) => {
@@ -624,7 +702,7 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
     },
   ], [copySelectionToClipboard, handleDuplicateSelection, handleDeleteSelection]);
 
-  const contextPaletteContextActions = useMemo<ContextActionItem[]>(() => {
+  const baseContextActions = useMemo<ContextActionItem[]>(() => {
     if (selectionCellIds.length <= 1) {
       return [
         {
@@ -687,6 +765,17 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
     selectionHasMerged,
     handleDeleteSelection,
   ]);
+
+  const contextPaletteContextActions = useMemo<ContextActionItem[]>(() => {
+    if (!canCreateDerivedTable) return baseContextActions;
+    const derivedTableAction: ContextActionItem = {
+      id: 'sheet-ctx-create-derived-table',
+      label: 'Create Derived Table',
+      icon: <Table size={16} />,
+      onClick: handleCreateDerivedTable,
+    };
+    return [derivedTableAction, ...baseContextActions];
+  }, [baseContextActions, canCreateDerivedTable, handleCreateDerivedTable]);
 
   const contextPaletteOverflowActions = useMemo<ContextActionItem[]>(() => {
     const hasSelection = selectionCellIds.length > 0;
@@ -904,3 +993,12 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
 
   return null;
 };
+
+export interface DerivedTableRequest {
+  blockId: string | null;
+  tableId: string | null;
+  range: string | null;
+  columnNames: string[];
+  values: Array<Array<string | number | boolean | null>>;
+  intent?: string | null;
+}

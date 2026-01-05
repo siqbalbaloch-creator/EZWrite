@@ -1,21 +1,33 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { Document } from '../stores/editorStore';
 import { useDataStoreStore } from '../stores/dataStoreStore';
-import { useSpreadsheetStore, parseCellId, getCellId } from '../stores/spreadsheetStore';
+import {
+  useSpreadsheetStore,
+  parseCellId,
+  getCellId,
+  createSpreadsheetStore,
+} from '../stores/spreadsheetStore';
+import type { TableData } from '../models/dataStore';
 import { getSpreadsheetStoreByBlockId } from './SpreadsheetStoreProvider';
 import { ContextAnalyzer } from '../commandPalette/context/ContextAnalyzer';
 import { getSuggestions, type Suggestion } from '../commandPalette/suggestions/AISuggestionGenerator';
-import { QuantumSelectionPalette } from '../components/Spreadsheet/QuantumSelectionPalette';
+import {
+  QuantumSelectionPalette,
+  type DerivedTableRequest,
+} from '../components/Spreadsheet/QuantumSelectionPalette';
 import { CanvasSectionRenderer } from './CanvasSectionRenderer';
 import { arrayMove } from '@dnd-kit/sortable';
 import { getCommandPaletteController } from '../commandPalette/controller';
+import { DEFAULT_DERIVED_TABLE_INTENT } from './blockTypes';
 import type {
   BaseBlock,
   BlockType,
   CanvasSection,
   CanvasState,
+  DerivedTableBlock,
+  InsightBlock,
   SpreadsheetViewBlock,
-} from './blockRegistry';
+} from './blockTypes';
 import { TextContext } from './textContext';
 import { TextActionHandler, TextPreviewPayload } from '../ai/previewTypes';
 
@@ -191,11 +203,27 @@ const createDefaultSections = (): CanvasSection[] => [
         id: 'block-derived-data',
         type: 'derived_table',
         sourceTableId: '',
+        sourceBlockId: 'unknown',
+        sourceRange: '',
+        originalIntent: DEFAULT_DERIVED_TABLE_INTENT,
+        lastRegeneratedIntent: DEFAULT_DERIVED_TABLE_INTENT,
+        generatedAt: new Date().toISOString(),
+        isChartable: false,
+        chartReason: 'No data available.',
+        resolvedData: {
+          columns: [],
+          rows: [],
+        },
+        columns: ['Column', 'Summary'],
+        rows: [],
+        hasData: false,
+        isStale: false,
       },
       {
         id: 'block-insight-data',
         type: 'insight',
-        sourceBlockId: 'block-text-overview',
+        sourceBlockId: '',
+        sourceType: null,
       },
     ],
   },
@@ -207,6 +235,324 @@ const createDefaultSections = (): CanvasSection[] => [
   },
 ];
 
+type RangeBounds = {
+  startRow: number;
+  startCol: number;
+  endRow: number;
+  endCol: number;
+};
+
+const parseRangeString = (range: string): RangeBounds | null => {
+  if (!range) return null;
+  const parts = range.split(':').map((segment) => segment.trim()).filter(Boolean);
+  if (!parts.length) return null;
+  const start = parseCellId(parts[0]);
+  if (!start) return null;
+  const end = parseCellId(parts[1] ?? parts[0]);
+  if (!end) return null;
+  const startRow = Math.min(start.row, end.row);
+  const endRow = Math.max(start.row, end.row);
+  const startCol = Math.min(start.col, end.col);
+  const endCol = Math.max(start.col, end.col);
+  return { startRow, endRow, startCol, endCol };
+};
+
+const collectRangeValues = (
+  table: TableData,
+  bounds: RangeBounds,
+): Array<Array<string | number | boolean | null>> => {
+  const values: Array<Array<string | number | boolean | null>> = [];
+  for (let row = bounds.startRow; row <= bounds.endRow; row += 1) {
+    const rowEntry = table.rowData?.[row];
+    const rowValues: Array<string | number | boolean | null> = [];
+    for (let col = bounds.startCol; col <= bounds.endCol; col += 1) {
+      const columnId = table.columns?.[col]?.id;
+      let cellValue: string | number | boolean | null = null;
+      if (rowEntry && columnId) {
+        cellValue = rowEntry.values?.[columnId] ?? null;
+      }
+      if ((cellValue === null || cellValue === undefined) && table.cells) {
+        const key = getCellId(row, col);
+        cellValue = table.cells[key]?.value ?? null;
+      }
+      rowValues.push(cellValue ?? null);
+    }
+    values.push(rowValues);
+  }
+  return values;
+};
+
+const clampBoundsToLimits = (
+  bounds: RangeBounds,
+  maxRows: number,
+  maxCols: number,
+): RangeBounds | null => {
+  if (maxRows <= 0 || maxCols <= 0) return null;
+  const maxRow = Math.max(0, maxRows - 1);
+  const maxCol = Math.max(0, maxCols - 1);
+  const startRow = Math.max(0, Math.min(bounds.startRow, maxRow));
+  const endRow = Math.max(0, Math.min(bounds.endRow, maxRow));
+  const startCol = Math.max(0, Math.min(bounds.startCol, maxCol));
+  const endCol = Math.max(0, Math.min(bounds.endCol, maxCol));
+  if (startRow > endRow || startCol > endCol) return null;
+  return { startRow, endRow, startCol, endCol };
+};
+
+type SpreadsheetStore = ReturnType<typeof createSpreadsheetStore>;
+
+const collectRangeValuesFromSpreadsheetStore = (
+  store: SpreadsheetStore | null,
+  bounds: RangeBounds,
+): Array<Array<string | number | boolean | null>> => {
+  const values: Array<Array<string | number | boolean | null>> = [];
+  if (!store) return values;
+  const state = store.getState();
+  for (let row = bounds.startRow; row <= bounds.endRow; row += 1) {
+    const rowValues: Array<string | number | boolean | null> = [];
+    for (let col = bounds.startCol; col <= bounds.endCol; col += 1) {
+      const cellId = getCellId(row, col);
+      const cell = state.getCell(cellId);
+      rowValues.push(cell?.value ?? null);
+    }
+    values.push(rowValues);
+  }
+  return values;
+};
+
+const buildRangeColumnPlaceholders = (bounds: RangeBounds) => {
+  const columnNames: string[] = [];
+  for (let col = bounds.startCol; col <= bounds.endCol; col += 1) {
+    columnNames.push(`Column ${col + 1}`);
+  }
+  return columnNames;
+};
+
+const buildRangeString = (bounds: RangeBounds): string => {
+  const start = getCellId(bounds.startRow, bounds.startCol);
+  const end = getCellId(bounds.endRow, bounds.endCol);
+  return start === end ? start : `${start}:${end}`;
+};
+
+const deriveColumnNames = (table: TableData, bounds: RangeBounds): string[] => {
+  const names: string[] = [];
+  for (let col = bounds.startCol; col <= bounds.endCol; col += 1) {
+    const column = table.columns?.[col];
+    if (column?.name) {
+      names.push(column.name);
+      continue;
+    }
+    if (column?.id) {
+      names.push(column.id);
+      continue;
+    }
+    names.push(`Column ${col + 1}`);
+  }
+  return names;
+};
+
+const formatNumericValue = (value: number) => {
+  if (!Number.isFinite(value)) return String(value);
+  const formatted = value.toFixed(2).replace(/\.?0+$/, '');
+  return formatted;
+};
+
+const summarizeColumnValues = (values: Array<string | number | boolean | null>) => {
+  const numericValues = values.filter((value): value is number => typeof value === 'number');
+  if (numericValues.length > 0) {
+    const total = numericValues.reduce((acc, num) => acc + num, 0);
+    const avg = total / numericValues.length;
+    const minimum = Math.min(...numericValues);
+    const maximum = Math.max(...numericValues);
+    return `Average ${formatNumericValue(avg)}, Min ${formatNumericValue(
+      minimum,
+    )}, Max ${formatNumericValue(maximum)}`;
+  }
+  const textValues = values.filter(
+    (value): value is string => typeof value === 'string' && value.trim().length > 0,
+  );
+  if (textValues.length > 0) {
+    const unique = Array.from(new Set(textValues));
+    const preview = unique.slice(0, 2).join(', ');
+    const extra = unique.length > 2 ? ` +${unique.length - 2} more` : '';
+    return `Samples: ${preview}${extra}`;
+  }
+  const booleanValues = values.filter((value): value is boolean => typeof value === 'boolean');
+  if (booleanValues.length > 0) {
+    const trueCount = booleanValues.filter(Boolean).length;
+    return `${trueCount}/${booleanValues.length} true`;
+  }
+  return 'No values available';
+};
+
+const buildDerivedTableRows = (
+  range: string,
+  columnNames: string[],
+  values: Array<Array<string | number | boolean | null>>,
+) => {
+  const rows: string[][] = [];
+  const rowCount = values.length;
+  rows.push(['Source range', range]);
+  rows.push(['Row count', `${rowCount} row${rowCount === 1 ? '' : 's'}`]);
+  columnNames.forEach((columnName, columnIndex) => {
+    const columnValues = values.map((row) => row[columnIndex] ?? null);
+    rows.push([columnName, summarizeColumnValues(columnValues)]);
+  });
+  return rows;
+};
+
+type ResolvedCell =
+  | { kind: 'empty' }
+  | { kind: 'numeric'; value: number }
+  | { kind: 'text'; value: string }
+  | { kind: 'invalid' };
+
+const parseResolvedCell = (value: unknown): ResolvedCell => {
+  if (value === null || value === undefined) return { kind: 'empty' };
+  if (typeof value === 'number') {
+    return Number.isFinite(value)
+      ? { kind: 'numeric', value }
+      : { kind: 'invalid' };
+  }
+  if (typeof value === 'boolean') {
+    return { kind: 'text', value: value ? 'true' : 'false' };
+  }
+  const text = String(value).trim();
+  if (!text) return { kind: 'empty' };
+  if (/^[-+]?\d+(\.\d+)?$/.test(text)) {
+    const parsed = Number(text);
+    return Number.isFinite(parsed)
+      ? { kind: 'numeric', value: parsed }
+      : { kind: 'invalid' };
+  }
+  return { kind: 'text', value: text };
+};
+
+const resolveChartability = (
+  columnNames: string[],
+  values: Array<Array<string | number | boolean | null>>,
+) => {
+  if (!columnNames.length || values.length === 0) {
+    return { isChartable: false, chartReason: 'No data available.' };
+  }
+
+  const columnStats = columnNames.map((name, index) => {
+    let numericCount = 0;
+    let textCount = 0;
+    let invalidCount = 0;
+    let nonEmpty = 0;
+    values.forEach((row) => {
+      const cell = parseResolvedCell(row?.[index]);
+      if (cell.kind === 'empty') return;
+      nonEmpty += 1;
+      if (cell.kind === 'numeric') numericCount += 1;
+      else if (cell.kind === 'invalid') invalidCount += 1;
+      else textCount += 1;
+    });
+    const trimmed = String(name ?? '').trim();
+    const label = trimmed || `Column ${index + 1}`;
+    return {
+      index,
+      label,
+      nonEmpty,
+      numericCount,
+      textCount,
+      invalidCount,
+    };
+  });
+
+  const populatedColumns = columnStats.filter((stat) => stat.nonEmpty > 0);
+  if (populatedColumns.length === 0) {
+    return { isChartable: false, chartReason: 'No data available.' };
+  }
+
+  const mixedColumns = populatedColumns.filter(
+    (stat) =>
+      stat.invalidCount > 0 ||
+      (stat.numericCount > 0 && stat.textCount > 0),
+  );
+  if (mixedColumns.length > 0) {
+    return {
+      isChartable: false,
+      chartReason: 'Mixed data types prevent charting.',
+    };
+  }
+
+  const numericColumns = populatedColumns.filter(
+    (stat) => stat.numericCount > 0 && stat.textCount === 0,
+  );
+  const categoricalColumns = populatedColumns.filter(
+    (stat) => stat.textCount > 0 && stat.numericCount === 0,
+  );
+
+  if (numericColumns.length === 0) {
+    return { isChartable: false, chartReason: 'No numeric metric found.' };
+  }
+  if (numericColumns.length > 1) {
+    return { isChartable: false, chartReason: 'Multiple numeric metrics found.' };
+  }
+  if (categoricalColumns.length === 0) {
+    return { isChartable: false, chartReason: 'No categorical dimension found.' };
+  }
+  if (categoricalColumns.length > 1) {
+    return {
+      isChartable: false,
+      chartReason: 'Multiple categorical dimensions found.',
+    };
+  }
+
+  return {
+    isChartable: true,
+    chartSpec: {
+      categoryKey: categoricalColumns[0].label,
+      metricKey: numericColumns[0].label,
+    },
+  };
+};
+
+const createDerivedTableBlock = (options: {
+  blockId: string;
+  tableId: string;
+  sourceBlockId?: string;
+  range: string;
+  columnNames: string[];
+  values: Array<Array<string | number | boolean | null>>;
+  intent?: string;
+  originalIntent?: string;
+  generatedAt?: string;
+  hasData?: boolean;
+  isStale?: boolean;
+}): DerivedTableBlock => {
+  const normalizedIntent =
+    options.intent?.trim() || DEFAULT_DERIVED_TABLE_INTENT;
+  const originalIntent = options.originalIntent || normalizedIntent;
+  const hasData =
+    options.hasData ?? (options.values.length > 0 && options.columnNames.length > 0);
+  const chartMeta = resolveChartability(options.columnNames, options.values);
+  return {
+    id: options.blockId,
+    type: 'derived_table',
+    sourceTableId: options.tableId,
+    sourceBlockId: options.sourceBlockId ?? 'unknown',
+    sourceRange: options.range,
+    originalIntent,
+    lastRegeneratedIntent: normalizedIntent,
+    generatedAt: options.generatedAt ?? new Date().toISOString(),
+    isChartable: chartMeta.isChartable,
+    chartReason: chartMeta.chartReason,
+    chartSpec: chartMeta.chartSpec,
+    resolvedData: {
+      columns: options.columnNames,
+      rows: options.values,
+    },
+    columns: ['Column', 'Summary'],
+    rows: hasData
+      ? buildDerivedTableRows(options.range, options.columnNames, options.values)
+      : [],
+    hasData,
+    isStale: options.isStale ?? false,
+  };
+};
+
 type CanvasHistoryState = {
   past: CanvasState[];
   present: CanvasState;
@@ -217,8 +563,11 @@ type CanvasAction =
   | { type: 'ADD_SECTION'; section: CanvasSection }
   | { type: 'UPDATE_SECTION_TITLE'; sectionId: string; title: string }
   | { type: 'ADD_BLOCK'; sectionId: string; block: BaseBlock }
+  | { type: 'INSERT_BLOCK'; sectionId: string; block: BaseBlock; index: number }
   | { type: 'DELETE_BLOCK'; sectionId: string; blockId: string }
   | { type: 'MOVE_BLOCK'; sectionId: string; from: number; to: number }
+  | { type: 'UPDATE_BLOCK'; sectionId: string; blockId: string; block: BaseBlock }
+  | { type: 'MARK_DERIVED_TABLES_STALE_BY_ID'; blocks: { sectionId: string; blockId: string }[] }
   | { type: 'UNDO' }
   | { type: 'REDO' };
 
@@ -262,6 +611,25 @@ const canvasReducer = (
             : section,
         ),
       });
+    case 'INSERT_BLOCK': {
+      return pushPresent(state, {
+        sections: state.present.sections.map((section) => {
+          if (section.id !== action.sectionId) return section;
+          const idx = Math.min(
+            Math.max(action.index, 0),
+            section.blocks.length,
+          );
+          return {
+            ...section,
+            blocks: [
+              ...section.blocks.slice(0, idx),
+              action.block,
+              ...section.blocks.slice(idx),
+            ],
+          };
+        }),
+      });
+    }
     case 'DELETE_BLOCK':
       return pushPresent(state, {
         sections: state.present.sections.map((section) =>
@@ -275,6 +643,41 @@ const canvasReducer = (
             : section,
         ),
       });
+    case 'UPDATE_BLOCK':
+      return pushPresent(state, {
+        sections: state.present.sections.map((section) =>
+          section.id === action.sectionId
+            ? {
+                ...section,
+                blocks: section.blocks.map((block) =>
+                  block.id === action.blockId ? action.block : block,
+                ),
+              }
+            : section,
+        ),
+      });
+    case 'MARK_DERIVED_TABLES_STALE_BY_ID': {
+      const staleKeys = new Set(action.blocks.map((item) => `${item.sectionId}:${item.blockId}`));
+      return pushPresent(state, {
+        sections: state.present.sections.map((section) => ({
+          ...section,
+          blocks: section.blocks.map((block) => {
+            const key = `${section.id}:${block.id}`;
+            if (
+              staleKeys.has(key) &&
+              block.type === 'derived_table' &&
+              !(block as DerivedTableBlock).isStale
+            ) {
+              return {
+                ...(block as DerivedTableBlock),
+                isStale: true,
+              };
+            }
+            return block;
+          }),
+        })),
+      });
+    }
     case 'MOVE_BLOCK': {
       return pushPresent(state, {
         sections: state.present.sections.map((section) => {
@@ -358,6 +761,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   );
   const previewPayloadRef = useRef<TextPreviewPayload | null>(null);
   const textActionHandlers = useRef<Map<string, TextActionHandler>>(new Map());
+  const derivedStoreVersionsRef = useRef<Record<string, number | null>>({});
 
   const clearActiveSpreadsheetSelection = useCallback(() => {
     clearSpreadsheetSelection();
@@ -416,6 +820,38 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     },
     [clearActiveSpreadsheetSelection, handleCancelPreview],
   );
+
+  useEffect(() => {
+    const staleBlocks: { sectionId: string; blockId: string }[] = [];
+    const nextVersions = { ...derivedStoreVersionsRef.current };
+    canvasState.sections.forEach((section) => {
+      section.blocks.forEach((block) => {
+        if (block.type !== 'derived_table') return;
+        const derived = block as DerivedTableBlock;
+        const store = derived.sourceBlockId
+          ? getSpreadsheetStoreByBlockId(derived.sourceBlockId)
+          : null;
+        const currentVersion = store?.getState().dataVersion ?? null;
+        if (currentVersion === null) return;
+        const previousVersion = nextVersions[derived.id];
+        nextVersions[derived.id] = currentVersion;
+        if (
+          previousVersion !== undefined &&
+          previousVersion !== currentVersion &&
+          !derived.isStale
+        ) {
+          staleBlocks.push({ sectionId: section.id, blockId: derived.id });
+        }
+      });
+    });
+    derivedStoreVersionsRef.current = nextVersions;
+    if (staleBlocks.length > 0) {
+      dispatch({
+        type: 'MARK_DERIVED_TABLES_STALE_BY_ID',
+        blocks: staleBlocks,
+      });
+    }
+  }, [canvasState.sections, dispatch]);
 
   const handleCanvasBackgroundPointerDown = useCallback(() => {
     clearActiveSpreadsheetSelection();
@@ -562,9 +998,26 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const table = useDataStoreStore((s) =>
     activeTableId ? s.getTable(activeTableId) : null,
   );
+  const getTable = useDataStoreStore((s) => s.getTable);
 
-  const generateBlockId = () =>
-    `block-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const generateBlockId = useCallback(
+    () => `block-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    [],
+  );
+
+  const findCanvasSectionForBlock = useCallback(
+    (blockId: string | null) => {
+      if (!blockId) return null;
+      for (const section of canvasState.sections) {
+        const index = section.blocks.findIndex((block) => block.id === blockId);
+        if (index !== -1) {
+          return { sectionId: section.id, index };
+        }
+      }
+      return null;
+    },
+    [canvasState.sections],
+  );
 
   const handleAddBlockRequest = (sectionId: string) => {
     setActiveAddMenuSectionId((prev) =>
@@ -597,13 +1050,29 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           id: blockId,
           type,
           sourceTableId: '',
+          sourceBlockId: 'unknown',
+          sourceRange: '',
+          originalIntent: DEFAULT_DERIVED_TABLE_INTENT,
+          lastRegeneratedIntent: DEFAULT_DERIVED_TABLE_INTENT,
+          generatedAt: new Date().toISOString(),
+          isChartable: false,
+          chartReason: 'No data available.',
+          resolvedData: {
+            columns: [],
+            rows: [],
+          },
+          columns: ['Column', 'Summary'],
+          rows: [],
+          hasData: false,
+          isStale: false,
         };
         break;
       case 'insight':
         block = {
           id: blockId,
           type,
-          sourceBlockId: section?.blocks[0]?.id || 'insight-source',
+          sourceBlockId: '',
+          sourceType: null,
         };
         break;
       case 'spreadsheet':
@@ -626,6 +1095,149 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       dispatch({ type: 'ADD_BLOCK', sectionId, block });
     }
   };
+
+  const handleCreateDerivedTable = useCallback(
+    (request: DerivedTableRequest) => {
+      if (!request.tableId || !request.range) return;
+      const location = findCanvasSectionForBlock(request.blockId);
+      const targetSection =
+        (location &&
+          canvasState.sections.find((section) => section.id === location.sectionId)) ||
+        canvasState.sections[0];
+      if (!targetSection) return;
+      const insertIndex = location ? location.index + 1 : targetSection.blocks.length;
+      const intentToUse =
+        request.intent?.trim() || DEFAULT_DERIVED_TABLE_INTENT;
+      const derivedBlock = createDerivedTableBlock({
+        blockId: generateBlockId(),
+        tableId: request.tableId,
+        sourceBlockId: request.blockId ?? 'unknown',
+        range: request.range,
+        columnNames: request.columnNames,
+        values: request.values,
+        intent: intentToUse,
+        hasData: request.values.length > 0 && request.columnNames.length > 0,
+        isStale: false,
+      });
+      dispatch({
+        type: 'INSERT_BLOCK',
+        sectionId: targetSection.id,
+        block: derivedBlock,
+        index: insertIndex,
+      });
+    },
+    [
+      canvasState.sections,
+      dispatch,
+      findCanvasSectionForBlock,
+      generateBlockId,
+    ],
+  );
+
+  const handleDerivedTableRegenerate = useCallback(
+    (sectionId: string, blockId: string, intentOverride?: string) => {
+      const section = canvasState.sections.find((sec) => sec.id === sectionId);
+      if (!section) return;
+      const block = section.blocks.find((blk) => blk.id === blockId);
+      if (!block || block.type !== 'derived_table') return;
+      const derived = block as DerivedTableBlock;
+      const bounds = parseRangeString(derived.sourceRange);
+      if (!bounds) return;
+      const tableData = getTable(derived.sourceTableId);
+      const spreadsheetStore = getSpreadsheetStoreByBlockId(derived.sourceBlockId);
+      const storeState = spreadsheetStore?.getState() ?? null;
+      let effectiveBounds: RangeBounds | null = bounds;
+      if (tableData) {
+        effectiveBounds = clampBoundsToLimits(effectiveBounds, tableData.rows, tableData.cols);
+      }
+      if (effectiveBounds && storeState) {
+        effectiveBounds = clampBoundsToLimits(effectiveBounds, storeState.rows, storeState.cols);
+      }
+      const rangeString = effectiveBounds
+        ? buildRangeString(effectiveBounds)
+        : derived.sourceRange;
+      let values: Array<Array<string | number | boolean | null>> = [];
+      if (effectiveBounds) {
+        if (spreadsheetStore) {
+          values = collectRangeValuesFromSpreadsheetStore(spreadsheetStore, effectiveBounds);
+        }
+        if (!values.length && tableData) {
+          values = collectRangeValues(tableData, effectiveBounds);
+        }
+      }
+      const columnNames =
+        tableData && effectiveBounds
+          ? deriveColumnNames(tableData, effectiveBounds)
+          : effectiveBounds
+            ? buildRangeColumnPlaceholders(effectiveBounds)
+            : [];
+      const hasData = values.length > 0 && columnNames.length > 0;
+      const normalizedIntent =
+        intentOverride?.trim() ||
+        derived.lastRegeneratedIntent ||
+        derived.originalIntent ||
+        DEFAULT_DERIVED_TABLE_INTENT;
+      const updatedBlock = createDerivedTableBlock({
+        blockId: derived.id,
+        tableId: derived.sourceTableId,
+        sourceBlockId: derived.sourceBlockId,
+        range: rangeString,
+        columnNames,
+        values,
+        intent: normalizedIntent,
+        originalIntent: derived.originalIntent,
+        generatedAt: new Date().toISOString(),
+        hasData,
+        isStale: false,
+      });
+      dispatch({
+        type: 'UPDATE_BLOCK',
+        sectionId,
+        blockId: derived.id,
+        block: updatedBlock,
+      });
+      if (spreadsheetStore) {
+        derivedStoreVersionsRef.current[derived.id] = storeState?.dataVersion ?? null;
+      }
+    },
+    [canvasState.sections, dispatch, getTable],
+  );
+
+  const handleInsightUpdate = useCallback(
+    (
+      sectionId: string,
+      blockId: string,
+      updates: Partial<InsightBlock> | ((block: InsightBlock) => InsightBlock),
+    ) => {
+      const section = canvasState.sections.find((sec) => sec.id === sectionId);
+      if (!section) return;
+      const block = section.blocks.find((blk) => blk.id === blockId);
+      if (!block || block.type !== 'insight') return;
+      const current = block as InsightBlock;
+      const next =
+        typeof updates === 'function' ? updates(current) : { ...current, ...updates };
+      if (next === current) return;
+      const normalized: InsightBlock = {
+        ...current,
+        ...next,
+        id: current.id,
+        type: 'insight',
+      };
+      const hasChanges = Object.keys(normalized).some(
+        (key) =>
+          normalized[key as keyof InsightBlock] !==
+          current[key as keyof InsightBlock],
+      );
+      if (!hasChanges) return;
+      dispatch({
+        type: 'UPDATE_BLOCK',
+        sectionId,
+        blockId: current.id,
+        block: normalized,
+      });
+    },
+    [canvasState.sections, dispatch],
+  );
 
   const handleDeleteBlock = (sectionId: string, blockId: string) => {
     dispatch({ type: 'DELETE_BLOCK', sectionId, blockId });
@@ -789,6 +1401,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         onTextContextChange={handleTextContextChange}
         onTextActionRegister={handleTextActionRegister}
         onBlockPointerDown={handleBlockPointerDown}
+        onBlockRequestRegenerate={handleDerivedTableRegenerate}
+        onInsightUpdate={handleInsightUpdate}
         onCanvasPointerDown={handleCanvasBackgroundPointerDown}
       />
 
@@ -818,6 +1432,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           suggestions={suggestions}
           onRecordUndo={() => {}}
           onRegisterAggregateHandler={registerAggregateHandler}
+          onRequestCreateDerivedTable={handleCreateDerivedTable}
         />
       )}
     </div>

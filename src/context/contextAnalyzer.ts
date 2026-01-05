@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useDataStoreStore } from '../stores/dataStoreStore';
 import { useSpreadsheetStore, parseCellId } from '../stores/spreadsheetStore';
-import type { CanvasSection } from '../canvas/blockRegistry';
+import type { CanvasSection } from '../canvas/blockTypes';
 import type { ContextAnalyzerResult, FocusedBlockType } from './contextTypes';
 
 interface ContextAnalyzerInput {

@@ -1,4 +1,4 @@
-import type { BlockType } from '../canvas/blockRegistry';
+import type { BlockType } from '../canvas/blockTypes';
 
 export type FocusedBlockType = BlockType | 'derived' | null;
 
