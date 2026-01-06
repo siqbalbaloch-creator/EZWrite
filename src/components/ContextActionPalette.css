@@ -93,7 +93,7 @@
 }
 
 .cap-overflow-menu {
-  position: fixed;
+  position: absolute;
   min-width: 220px;
   background: #ffffff;
   border-radius: 14px;

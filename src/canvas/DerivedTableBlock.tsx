@@ -5,6 +5,58 @@ import { RefreshCw, Copy, Trash2, Edit3 } from 'lucide-react';
 import { DEFAULT_DERIVED_TABLE_INTENT, type DerivedTableBlock } from './blockTypes';
 
 const INTENT_PLACEHOLDER = 'Describe what this table should show...';
+const ROW_COUNT_LABEL = 'row count';
+
+const normalizeIntentText = (value: string) => {
+  const trimmed = value.trim().toLowerCase().replace(/\s+/g, ' ');
+  return trimmed.replace(/[.?!,:;]+$/g, '');
+};
+
+const buildIntentSuggestions = (rows: string[][]): string[] => {
+  let hasAverage = false;
+  let hasMin = false;
+  let hasMax = false;
+  let hasSamples = false;
+  let hasRowCount = false;
+
+  rows.forEach((row) => {
+    const label = String(row[0] ?? '').trim().toLowerCase();
+    const summary = String(row[1] ?? '').trim();
+    if (label === ROW_COUNT_LABEL) {
+      hasRowCount = true;
+    }
+    if (/^samples:/i.test(summary)) {
+      hasSamples = true;
+    }
+    if (/\baverage\b/i.test(summary)) {
+      hasAverage = true;
+    }
+    if (/\bmin\b/i.test(summary)) {
+      hasMin = true;
+    }
+    if (/\bmax\b/i.test(summary)) {
+      hasMax = true;
+    }
+  });
+
+  const suggestions: string[] = [];
+  const hasAggregates = hasAverage || hasMin || hasMax;
+
+  if (hasAverage) {
+    suggestions.push('Show only averages');
+  }
+  if (hasSamples) {
+    suggestions.push('Remove identifiers, keep metrics');
+  }
+  if (hasRowCount && hasAggregates) {
+    suggestions.push('Summarize trends only');
+  }
+  if (hasMin || hasMax) {
+    suggestions.push('Highlight highest and lowest values');
+  }
+
+  return suggestions;
+};
 
 interface DerivedTableBlockViewProps {
   block: DerivedTableBlock;
@@ -24,6 +76,8 @@ export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
   const [intentDraft, setIntentDraft] = useState(
     block.lastRegeneratedIntent || block.originalIntent || DEFAULT_DERIVED_TABLE_INTENT,
   );
+  const [isIntentInputFocused, setIsIntentInputFocused] = useState(false);
+  const [suppressSuggestions, setSuppressSuggestions] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const [isRegenerating, setIsRegenerating] = useState(false);
   const lastGeneratedAtRef = useRef(block.generatedAt);
@@ -37,7 +91,12 @@ export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
 
   useEffect(() => {
     if (isIntentEditorOpen) {
-      intentInputRef.current?.focus();
+      setSuppressSuggestions(false);
+      const input = intentInputRef.current;
+      if (input) {
+        input.focus();
+        input.select();
+      }
     }
   }, [isIntentEditorOpen]);
 
@@ -93,19 +152,54 @@ export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
     setIsIntentEditorOpen(false);
   }, [currentIntent]);
 
+  const handleIntentFocus = useCallback(() => {
+    setIsIntentInputFocused(true);
+  }, []);
+
+  const handleIntentBlur = useCallback(() => {
+    setIsIntentInputFocused(false);
+  }, []);
+
   const handleIntentKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault();
         handleSubmitIntent();
+        return;
       }
       if (event.key === 'Escape') {
         event.preventDefault();
         handleCancelIntentEdit();
+        return;
       }
     },
     [handleSubmitIntent, handleCancelIntentEdit],
   );
+
+  const intentSuggestions = useMemo(() => {
+    const normalizedCurrent = normalizeIntentText(currentIntent);
+    return buildIntentSuggestions(block.rows).filter(
+      (suggestion) => normalizeIntentText(suggestion) !== normalizedCurrent,
+    );
+  }, [block.rows, currentIntent]);
+  const showIntentSuggestions =
+    isIntentEditorOpen &&
+    isIntentInputFocused &&
+    !suppressSuggestions &&
+    intentSuggestions.length > 0;
+
+  const handleSuggestionMouseDown = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.preventDefault();
+    },
+    [],
+  );
+
+  const handleSuggestionClick = useCallback((suggestion: string) => {
+    setIntentDraft(suggestion);
+    setSuppressSuggestions(true);
+    intentInputRef.current?.focus();
+  }, []);
 
   const coreActions = useMemo<ContextActionItem[]>(
     () => [
@@ -190,8 +284,10 @@ export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
 
   const handlePointerLeave = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
-      const next = event.relatedTarget as Node | null;
-      if (next && blockRef.current?.contains(next)) return;
+      const next = event.relatedTarget;
+      const nextNode =
+        typeof Node !== 'undefined' && next instanceof Node ? next : null;
+      if (nextNode && blockRef.current?.contains(nextNode)) return;
       setIsHovered(false);
       hideContextActionPalette();
     },
@@ -249,26 +345,71 @@ export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
       </div>
       {isIntentEditorOpen && (
         <div className="derived-table-intent-editor">
-          <textarea
-            ref={intentInputRef}
-            className="derived-table-intent-input"
-            value={intentDraft}
-            onChange={(event) => setIntentDraft(event.target.value)}
-            placeholder={INTENT_PLACEHOLDER}
-            rows={2}
-            onKeyDown={handleIntentKeyDown}
-          />
           <button
             type="button"
             className="derived-table-intent-cancel"
             onClick={handleCancelIntentEdit}
-            aria-label="Cancel intent edit"
+            title="Cancel editing"
+            aria-label="Cancel editing"
           >
-            ×
+            ✕
           </button>
-          <span className="derived-table-intent-hint">
-            Enter to regenerate / Esc to cancel
-          </span>
+          <textarea
+            ref={intentInputRef}
+            className="derived-table-intent-input"
+            value={intentDraft}
+            onChange={(event) => {
+              setIntentDraft(event.target.value);
+              setSuppressSuggestions(false);
+            }}
+            placeholder={INTENT_PLACEHOLDER}
+            rows={2}
+            onKeyDown={handleIntentKeyDown}
+            onFocus={handleIntentFocus}
+            onBlur={handleIntentBlur}
+          />
+          {showIntentSuggestions && (
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '6px',
+                marginTop: '8px',
+              }}
+            >
+              {intentSuggestions.map((suggestion) => (
+                <button
+                  key={suggestion}
+                  type="button"
+                  onMouseDown={handleSuggestionMouseDown}
+                  onClick={() => handleSuggestionClick(suggestion)}
+                  style={{
+                    border: '1px solid #d1d5db',
+                    background: '#f9fafb',
+                    color: '#4b5563',
+                    fontSize: '0.85rem',
+                    padding: '4px 8px',
+                    borderRadius: '999px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+          )}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '10px',
+              marginTop: '8px',
+            }}
+          >
+            <span className="derived-table-intent-hint">
+              Enter to regenerate / Esc to cancel
+            </span>
+          </div>
         </div>
       )}
     </div>

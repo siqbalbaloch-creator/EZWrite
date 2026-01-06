@@ -59,7 +59,10 @@ interface CanvasSectionRendererProps {
   onTextContextChange?: (context: TextContext | null) => void;
   onTextActionRegister?: (blockId: string, handler: TextActionHandler | null) => void;
   onBlockPointerDown?: (block: BaseBlock) => void;
+  onBlockFocus?: (blockId: string) => void;
+  onBlockFocusIn?: (blockId: string) => void;
   onCanvasPointerDown?: () => void;
+  focusedBlockId: string | null;
 }
 
 interface BlockItemProps {
@@ -78,6 +81,7 @@ interface BlockItemProps {
     blockId: string,
     updates: Partial<InsightBlock> | ((block: InsightBlock) => InsightBlock),
   ) => void;
+  onBlockFocusIn?: (blockId: string) => void;
 }
 
 const BlockItem: React.FC<BlockItemProps> = ({
@@ -92,6 +96,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
   onBlockPointerDown,
   onBlockRequestRegenerate,
   onInsightUpdate,
+  onBlockFocusIn,
 }) => {
   const {
     attributes,
@@ -145,6 +150,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
       className={`canvas-block${focusedBlockId === block.id ? ' is-focused' : ''}`}
       data-block-id={block.id}
       onPointerDownCapture={() => onBlockPointerDown?.(block)}
+      onFocusCapture={() => onBlockFocusIn?.(block.id)}
       onMouseLeave={() => setIsConfirming(false)}
       onMouseDown={(e) => {
         e.stopPropagation();
@@ -229,9 +235,11 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
   onTextContextChange,
   onTextActionRegister,
   onBlockPointerDown,
+  onBlockFocus,
+  onBlockFocusIn,
   onCanvasPointerDown,
+  focusedBlockId,
 }) => {
-  const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -248,33 +256,13 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
     onReorderBlock?.(sectionId, fromIndex, toIndex);
   };
 
-  useEffect(() => {
-    const down = (event: MouseEvent) => {
-      const target = event.target as HTMLElement;
-      if (canvasRef.current?.contains(target) && target.closest('.canvas-block')) return;
-      setFocusedBlockId(null);
-    };
-    const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setFocusedBlockId(null);
-      }
-    };
-    document.addEventListener('mousedown', down);
-    document.addEventListener('keydown', key);
-    return () => {
-      document.removeEventListener('mousedown', down);
-      document.removeEventListener('keydown', key);
-    };
-  }, []);
-
   const handleBlockFocus = useCallback((blockId: string) => {
-    setFocusedBlockId(blockId);
-  }, []);
+    onBlockFocus?.(blockId);
+  }, [onBlockFocus]);
 
   const handleCanvasPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     if (canvasRef.current?.contains(target) && target.closest('.canvas-block')) return;
-    setFocusedBlockId(null);
     onCanvasPointerDown?.();
   };
 
@@ -309,21 +297,29 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
                 <div className="canvas-section-block-list">
                   {section.blocks.map((block) => {
                     const renderer = getBlockRenderer(block.type);
+                    const isFocused = focusedBlockId === block.id;
                     return (
-            <BlockItem
-              key={block.id}
-              block={block}
-              sectionId={section.id}
-              renderer={renderer}
-              onDeleteBlock={onDeleteBlock}
-              onBlockRequestRegenerate={onBlockRequestRegenerate}
-              onInsightUpdate={onInsightUpdate}
-              focusedBlockId={focusedBlockId}
-              onRequestFocus={handleBlockFocus}
-              onTextContextChange={onTextContextChange}
-              onTextActionRegister={onTextActionRegister}
-              onBlockPointerDown={onBlockPointerDown}
-            />
+                      <div
+                        key={block.id}
+                        className={`qs-block-shell ${isFocused ? 'is-focused' : 'is-unfocused'}`}
+                        data-block-id={block.id}
+                        data-focused={isFocused ? 'true' : 'false'}
+                      >
+                        <BlockItem
+                          block={block}
+                          sectionId={section.id}
+                          renderer={renderer}
+                          onDeleteBlock={onDeleteBlock}
+                          onBlockRequestRegenerate={onBlockRequestRegenerate}
+                          onInsightUpdate={onInsightUpdate}
+                          focusedBlockId={focusedBlockId}
+                          onRequestFocus={handleBlockFocus}
+                          onTextContextChange={onTextContextChange}
+                          onTextActionRegister={onTextActionRegister}
+                          onBlockPointerDown={onBlockPointerDown}
+                          onBlockFocusIn={onBlockFocusIn}
+                        />
+                      </div>
                     );
                   })}
                 </div>

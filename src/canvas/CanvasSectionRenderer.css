@@ -7,8 +7,9 @@
 
 .canvas-section {
   width: 100%;
-  padding: 20px 0;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.3);
+  /* Keep section spacing quiet so the canvas reads like a continuous document. */
+  padding: 18px 0;
+  border-bottom: none;
 }
 
 .canvas-section-title-input {
@@ -31,8 +32,9 @@
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  margin-top: 22px;
+  /* Single, consistent rhythm between blocks. */
+  gap: 16px;
+  margin-top: 18px;
 }
 
 .canvas-section-block-placeholder {
@@ -62,6 +64,11 @@
   pointer-events: auto;
 }
 
+/* Non-focused chrome stays quieter, surfacing only on hover. */
+.qs-block-shell.is-unfocused .canvas-block:hover .canvas-block-action-rail {
+  opacity: 0.85;
+}
+
 .canvas-block-action-rail button {
   width: 30px;
   height: 30px;
@@ -75,6 +82,17 @@
   justify-content: center;
   cursor: pointer;
   transition: background 180ms ease;
+}
+
+.qs-block-shell.is-unfocused .canvas-block-action-rail button {
+  /* Soften action chrome when the block isn't focused. */
+  background: rgba(15, 23, 42, 0.05);
+  color: rgba(15, 23, 42, 0.7);
+}
+
+.qs-block-shell.is-unfocused .canvas-block:hover .canvas-block-action-rail button {
+  background: rgba(15, 23, 42, 0.08);
+  color: #0f172a;
 }
 
 .canvas-block-action-rail button:hover {
@@ -216,6 +234,27 @@
   flex-direction: column;
 }
 
+.qs-block-shell {
+  width: 100%;
+  display: block;
+  transition: opacity 150ms ease;
+}
+
+.qs-block-shell.is-unfocused {
+  /* Quiet de-emphasis keeps a document feel without "card" framing. */
+  opacity: 0.9;
+}
+
+.qs-block-shell.is-focused {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qs-block-shell {
+    transition: none;
+  }
+}
+
 .canvas-block {
   width: 100%;
   position: relative;
@@ -224,14 +263,9 @@
   --canvas-block-chrome-gap: 40px;
 }
 
-.canvas-block:hover .canvas-block-content,
-.canvas-block.is-focused .canvas-block-content {
-  background: rgba(148, 163, 184, 0.05);
-}
-
-.canvas-section-list.has-focus .canvas-block:not(.is-focused) {
-  opacity: 0.75;
-  transition: opacity 120ms ease;
+/* Hover stays discoverable; focus relies on surrounding quietness instead. */
+.canvas-block:hover .canvas-block-content {
+  background: rgba(148, 163, 184, 0.04);
 }
 
 .canvas-block-placeholder {
@@ -275,24 +309,6 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
-.canvas-block.is-focused .canvas-block-content {
-  background: rgba(59, 130, 246, 0.08);
-  box-shadow: none;
-}
-
-.canvas-block.is-focused::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 4px;
-  bottom: 4px;
-  width: 3px;
-  border-radius: 2px;
-  background: linear-gradient(180deg, rgba(59, 130, 246, 0.8), rgba(37, 99, 235, 0.4));
-  opacity: 0.4;
-  pointer-events: none;
-}
-
 .canvas-section-list.has-focus .canvas-section-title-input {
   font-weight: 600;
   color: #1e3a8a;

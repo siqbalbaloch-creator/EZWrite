@@ -19,7 +19,10 @@ import { CanvasSectionRenderer } from './CanvasSectionRenderer';
 import { arrayMove } from '@dnd-kit/sortable';
 import { getCommandPaletteController } from '../commandPalette/controller';
 import { DEFAULT_DERIVED_TABLE_INTENT } from './blockTypes';
-import { buildDerivedTableIntentExecutionPlan } from '../Services/intentService';
+import {
+  applyDerivedTableIntentExecutionPlan,
+  buildDerivedTableIntentExecutionPlan,
+} from '../Services/intentService';
 import type {
   BaseBlock,
   BlockType,
@@ -165,6 +168,8 @@ const TEXT_PREVIEW_TRANSFORMS: Record<
     },
   },
 };
+
+const SCROLL_IDLE_MS = 320;
 
 interface CanvasEditorProps {
   document: Document;
@@ -532,12 +537,20 @@ const createDerivedTableBlock = (options: {
   const summaryRows = hasData
     ? buildDerivedTableRows(options.range, options.columnNames, options.values)
     : [];
-  void buildDerivedTableIntentExecutionPlan(normalizedIntent, {
+  const summaryModel = {
     columns: ['Column', 'Summary'],
     rows: summaryRows,
     sourceRange: options.range,
     rowCount: options.values.length,
-  });
+  };
+  const executionPlan = buildDerivedTableIntentExecutionPlan(
+    normalizedIntent,
+    summaryModel,
+  );
+  const executionResult = executionPlan
+    ? applyDerivedTableIntentExecutionPlan(executionPlan, summaryModel)
+    : null;
+  const finalSummary = executionResult?.summary ?? summaryModel;
   return {
     id: options.blockId,
     type: 'derived_table',
@@ -554,8 +567,9 @@ const createDerivedTableBlock = (options: {
       columns: options.columnNames,
       rows: options.values,
     },
-    columns: ['Column', 'Summary'],
-    rows: summaryRows,
+    columns: finalSummary.columns,
+    rows: finalSummary.rows,
+    summaryRowMeta: executionResult?.rowMeta,
     hasData,
     isStale: options.isStale ?? false,
   };
@@ -770,6 +784,33 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const previewPayloadRef = useRef<TextPreviewPayload | null>(null);
   const textActionHandlers = useRef<Map<string, TextActionHandler>>(new Map());
   const derivedStoreVersionsRef = useRef<Record<string, number | null>>({});
+  const canvasScrollRef = useRef<HTMLDivElement | null>(null);
+  const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
+  const [lastInteractionTs, setLastInteractionTs] = useState<number>(0);
+  const lastInteractionRef = useRef<number>(0);
+  const scrollIdleTimeoutRef = useRef<number | null>(null);
+
+  // Focus manager (runtime-only UI state):
+  // - Interaction sets focus immediately; lastInteractionTs tracks precedence.
+  // - Scroll-idle fallback (no recent interaction) focuses the block nearest viewport center.
+  // - Focus is not persisted and does not alter block data.
+  const recordInteraction = useCallback((blockId: string | null) => {
+    if (!blockId) return;
+    const now = Date.now();
+    lastInteractionRef.current = now;
+    setLastInteractionTs(now);
+    setFocusedBlockId((prev) => (prev === blockId ? prev : blockId));
+  }, []);
+
+  const setFocusIfNeeded = useCallback((blockId: string | null) => {
+    if (!blockId) return;
+    setFocusedBlockId((prev) => (prev === blockId ? prev : blockId));
+  }, []);
+
+  useEffect(() => {
+    if (!lastInteractionTs) return;
+    lastInteractionRef.current = lastInteractionTs;
+  }, [lastInteractionTs]);
 
   const clearActiveSpreadsheetSelection = useCallback(() => {
     clearSpreadsheetSelection();
@@ -780,6 +821,9 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   const handleTextContextChange = useCallback(
     (context: TextContext | null) => {
+      if (context) {
+        recordInteraction(context.blockId);
+      }
       if (context && context.hasSelection && context.selectionLength > 0) {
         clearActiveSpreadsheetSelection();
         setTextContext(context);
@@ -791,7 +835,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       }
       // ignore null contexts that occur while palette focus changes
     },
-    [clearActiveSpreadsheetSelection],
+    [clearActiveSpreadsheetSelection, recordInteraction],
   );
 
   useEffect(() => {
@@ -817,6 +861,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   const handleBlockPointerDown = useCallback(
     (block: BaseBlock) => {
+      recordInteraction(block.id);
       if (block.type === 'text') {
         clearActiveSpreadsheetSelection();
         return;
@@ -826,7 +871,21 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         handleCancelPreview();
       }
     },
-    [clearActiveSpreadsheetSelection, handleCancelPreview],
+    [clearActiveSpreadsheetSelection, handleCancelPreview, recordInteraction],
+  );
+
+  const handleBlockFocusIn = useCallback(
+    (blockId: string) => {
+      recordInteraction(blockId);
+    },
+    [recordInteraction],
+  );
+
+  const handleBlockFocus = useCallback(
+    (blockId: string) => {
+      recordInteraction(blockId);
+    },
+    [recordInteraction],
   );
 
   useEffect(() => {
@@ -894,6 +953,79 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     () => computeSelectionBounds(selectionIds),
     [selectionIds],
   );
+
+  useEffect(() => {
+    const hasSpreadsheetSelection =
+      selectedCells.size > 0 || Boolean(activeCell);
+    if (!activeSurfaceId || !hasSpreadsheetSelection) return;
+    recordInteraction(activeSurfaceId);
+  }, [activeCell, activeSurfaceId, recordInteraction, selectedCells.size]);
+
+  const orderedBlockIds = useMemo(
+    () =>
+      canvasState.sections.flatMap((section) =>
+        section.blocks.map((block) => block.id),
+      ),
+    [canvasState.sections],
+  );
+
+  useEffect(() => {
+    if (orderedBlockIds.length === 0) return;
+    if (!focusedBlockId || !orderedBlockIds.includes(focusedBlockId)) {
+      setFocusIfNeeded(orderedBlockIds[0]);
+    }
+  }, [focusedBlockId, orderedBlockIds, setFocusIfNeeded]);
+
+  const findClosestBlockId = useCallback(() => {
+    const container = canvasScrollRef.current;
+    if (!container) return null;
+    const blocks = Array.from(
+      container.querySelectorAll<HTMLElement>('.qs-block-shell[data-block-id]'),
+    );
+    if (!blocks.length) return null;
+    const containerRect = container.getBoundingClientRect();
+    const viewportCenter = containerRect.top + containerRect.height / 2;
+    let closestId: string | null = null;
+    let closestDistance = Number.POSITIVE_INFINITY;
+    blocks.forEach((node) => {
+      const rect = node.getBoundingClientRect();
+      const center = rect.top + rect.height / 2;
+      const distance = Math.abs(center - viewportCenter);
+      if (distance < closestDistance) {
+        closestDistance = distance;
+        closestId = node.dataset.blockId ?? null;
+      }
+    });
+    return closestId;
+  }, []);
+
+  useEffect(() => {
+    const container = canvasScrollRef.current;
+    if (!container || typeof window === 'undefined') return undefined;
+    const handleScroll = () => {
+      if (scrollIdleTimeoutRef.current !== null) {
+        window.clearTimeout(scrollIdleTimeoutRef.current);
+      }
+      scrollIdleTimeoutRef.current = window.setTimeout(() => {
+        const now = Date.now();
+        if (now - lastInteractionRef.current < SCROLL_IDLE_MS) return;
+        window.requestAnimationFrame(() => {
+          const closest = findClosestBlockId();
+          if (closest) {
+            setFocusIfNeeded(closest);
+          }
+        });
+      }, SCROLL_IDLE_MS);
+    };
+    container.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      container.removeEventListener('scroll', handleScroll);
+      if (scrollIdleTimeoutRef.current !== null) {
+        window.clearTimeout(scrollIdleTimeoutRef.current);
+        scrollIdleTimeoutRef.current = null;
+      }
+    };
+  }, [findClosestBlockId, setFocusIfNeeded]);
 
   const handleSuggestionClick = useCallback(
     (suggestion: Suggestion) => {
@@ -1355,6 +1487,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   return (
       <div
+        ref={canvasScrollRef}
         className="canvas-editor-shell"
         style={{
           width: '100%',
@@ -1409,6 +1542,9 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         onTextContextChange={handleTextContextChange}
         onTextActionRegister={handleTextActionRegister}
         onBlockPointerDown={handleBlockPointerDown}
+        onBlockFocus={handleBlockFocus}
+        onBlockFocusIn={handleBlockFocusIn}
+        focusedBlockId={focusedBlockId}
         onBlockRequestRegenerate={handleDerivedTableRegenerate}
         onInsightUpdate={handleInsightUpdate}
         onCanvasPointerDown={handleCanvasBackgroundPointerDown}

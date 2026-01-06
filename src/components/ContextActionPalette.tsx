@@ -24,6 +24,7 @@ interface ContextActionPaletteProps {
   contextActions?: ContextActionItem[];
   overflowActions?: ContextActionItem[];
   overflowGroups?: OverflowGroupConfig[];
+  onPaletteInteract?: () => void;
   style?: CSSProperties;
   className?: string;
 }
@@ -79,6 +80,7 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
       contextActions = [],
       overflowActions = [],
       overflowGroups,
+      onPaletteInteract,
       style,
       className,
     },
@@ -251,12 +253,14 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
         return undefined;
       }
       const trigger = overflowTriggerRef.current;
-      if (!trigger || typeof window === 'undefined') return undefined;
+      const paletteRoot = paletteRootRef.current;
+      if (!trigger || !paletteRoot || typeof window === 'undefined') return undefined;
       const rect = trigger.getBoundingClientRect();
-      const right = Math.max(window.innerWidth - rect.right - 8, 8);
+      const paletteRect = paletteRoot.getBoundingClientRect();
+      const right = Math.max(paletteRect.right - rect.right + 8, 8);
       setOverflowMenuStyle({
-        position: 'fixed',
-        top: rect.bottom + 6,
+        position: 'absolute',
+        top: rect.bottom - paletteRect.top + 6,
         right,
       });
       return undefined;
@@ -332,6 +336,7 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
             ref={overflowMenuRef}
             role="menu"
             style={overflowMenuStyle ?? undefined}
+            onPointerDownCapture={onPaletteInteract}
           >
           <div className="cap-overflow-main-list">
             {overflowGroupsData.map((group, groupIndex) => (
@@ -389,6 +394,7 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
         style={style}
         data-testid="context-action-palette"
         data-context-action-palette
+        onPointerDownCapture={onPaletteInteract}
       >
       <div className="cap-actions-row">
         <div className="cap-slot">{renderActions(primaryActions)}</div>

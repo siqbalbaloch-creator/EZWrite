@@ -33,6 +33,7 @@ export interface ContextActionPaletteRequest {
 interface ContextActionPaletteControllerValue {
   showContextActionPalette: (request: ContextActionPaletteRequest) => void;
   hideContextActionPalette: () => void;
+  registerPaletteInteraction: () => void;
   isPaletteVisible: boolean;
   activeSource: ContextActionPaletteSource | null;
 }
@@ -41,6 +42,7 @@ const ContextActionPaletteControllerContext =
   createContext<ContextActionPaletteControllerValue>({
     showContextActionPalette: () => undefined,
     hideContextActionPalette: () => undefined,
+    registerPaletteInteraction: () => undefined,
     isPaletteVisible: false,
     activeSource: null,
   });
@@ -202,6 +204,8 @@ export const ContextActionPaletteController: React.FC<{ children: React.ReactNod
   const paletteRef = useRef<HTMLDivElement | null>(null);
   const layoutTickRef = useRef(0);
   const controllerRequestId = useRef(0);
+  const paletteInteractionRef = useRef(false);
+  const paletteInteractionResetRef = useRef<number | null>(null);
 
   const portalRoot = useMemo(createPortalRoot, []);
 
@@ -215,6 +219,19 @@ export const ContextActionPaletteController: React.FC<{ children: React.ReactNod
 
   const hideContextActionPalette = useCallback(() => {
     setRequest(null);
+  }, []);
+
+  const registerPaletteInteraction = useCallback(() => {
+    paletteInteractionRef.current = true;
+    if (paletteInteractionResetRef.current && typeof window !== 'undefined') {
+      window.clearTimeout(paletteInteractionResetRef.current);
+    }
+    if (typeof window !== 'undefined') {
+      paletteInteractionResetRef.current = window.setTimeout(() => {
+        paletteInteractionRef.current = false;
+        paletteInteractionResetRef.current = null;
+      }, 0);
+    }
   }, []);
 
   const isPaletteVisible = Boolean(request);
@@ -275,9 +292,20 @@ export const ContextActionPaletteController: React.FC<{ children: React.ReactNod
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (!target) return;
-      if (paletteRef.current?.contains(target)) return;
-      if (isInsideFocusedCanvasBlock(target)) return;
-      hideContextActionPalette();
+      const maybeDismiss = () => {
+        // Overflow menus can be portaled, so rely on logical palette interaction flags.
+        if (paletteInteractionRef.current) {
+          paletteInteractionRef.current = false;
+          return;
+        }
+        if (isInsideFocusedCanvasBlock(target)) return;
+        hideContextActionPalette();
+      };
+      if (typeof window !== 'undefined') {
+        window.setTimeout(maybeDismiss, 0);
+      } else {
+        maybeDismiss();
+      }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -299,6 +327,7 @@ export const ContextActionPaletteController: React.FC<{ children: React.ReactNod
       contextActions={request?.contextActions}
       overflowActions={request?.overflowActions}
       overflowGroups={request?.overflowGroups}
+      onPaletteInteract={registerPaletteInteraction}
       style={paletteStyle}
     />
   ) : null;
@@ -307,10 +336,17 @@ export const ContextActionPaletteController: React.FC<{ children: React.ReactNod
     () => ({
       showContextActionPalette,
       hideContextActionPalette,
+      registerPaletteInteraction,
       isPaletteVisible,
       activeSource,
     }),
-    [showContextActionPalette, hideContextActionPalette, isPaletteVisible, activeSource],
+    [
+      showContextActionPalette,
+      hideContextActionPalette,
+      registerPaletteInteraction,
+      isPaletteVisible,
+      activeSource,
+    ],
   );
 
   return (

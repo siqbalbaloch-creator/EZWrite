@@ -138,7 +138,7 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
   onRegisterAggregateHandler,
   onRequestCreateDerivedTable,
 }) => {
-  const { showContextActionPalette, hideContextActionPalette } =
+  const { showContextActionPalette, hideContextActionPalette, activeSource } =
     useContextActionPaletteController();
   const blockStore = sheetId ? getSpreadsheetStoreByBlockId(sheetId) : null;
   const spreadsheetStore = blockStore ?? useSpreadsheetStore;
@@ -866,9 +866,25 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
   const skipHideAfterContextMenuRef = useRef(false);
   const rightClickContextKeyRef = useRef<string | null>(null);
 
+  const isActiveSpreadsheetFocused = useCallback(() => {
+    if (!sheetId || typeof document === 'undefined') return false;
+    const focusedShell =
+      document.querySelector<HTMLElement>('.qs-block-shell.is-focused') ??
+      document.querySelector<HTMLElement>('.canvas-block.is-focused');
+    const focusedId = focusedShell?.dataset.blockId ?? null;
+    return focusedId === sheetId;
+  }, [sheetId]);
+
   const showPaletteForRect = useCallback(
     (rect: ReturnType<typeof computeRectFromElements>) => {
       if (!hasValidRect(rect)) return;
+      if (!isActiveSpreadsheetFocused()) {
+        if (activeSource === 'spreadsheet') {
+          // Palette must never survive loss of active block context.
+          hideContextActionPalette();
+        }
+        return;
+      }
       cancelScheduledShow();
       const emitPalette = () => {
         const actionCount =
@@ -893,17 +909,61 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
         emitPalette();
       }
     },
-    [cancelScheduledShow, paletteActions, showContextActionPalette],
+    [
+      activeSource,
+      cancelScheduledShow,
+      hideContextActionPalette,
+      isActiveSpreadsheetFocused,
+      paletteActions,
+      showContextActionPalette,
+    ],
   );
 
   const getSelectionBoundingRect = useCallback(() => {
     if (typeof document === 'undefined') return null;
+    if (!isActiveSpreadsheetFocused()) return null;
     const focusedGrid =
       document.querySelector<HTMLElement>('.canvas-block.is-focused .spreadsheet-grid-wrapper');
-    const searchRoot = focusedGrid ?? document;
-    const elements = Array.from(searchRoot.querySelectorAll<HTMLElement>('.spreadsheet-cell.is-selected'));
+    if (!focusedGrid) return null;
+    const elements = Array.from(
+      focusedGrid.querySelectorAll<HTMLElement>('.spreadsheet-cell.is-selected'),
+    );
     return computeRectFromElements(elements);
-  }, []);
+  }, [isActiveSpreadsheetFocused]);
+
+  const isAnchorOutOfView = useCallback(
+    (rect: ReturnType<typeof computeRectFromElements> | null) => {
+      if (!rect || rect.bottom - rect.top <= 0) return true;
+      const viewportTop = 0;
+      const viewportBottom = typeof window !== 'undefined' ? window.innerHeight : 0;
+      return rect.bottom < viewportTop || rect.top > viewportBottom;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const handleScroll = () => {
+      if (activeSource !== 'spreadsheet') return;
+      if (selectionCellIds.length === 0 && !activeCell) return;
+      const rect = getSelectionBoundingRect();
+      if (isAnchorOutOfView(rect)) {
+        // Orphaned anchors must dismiss instead of re-anchoring.
+        hideContextActionPalette();
+      }
+    };
+    document.addEventListener('scroll', handleScroll, true);
+    return () => {
+      document.removeEventListener('scroll', handleScroll, true);
+    };
+  }, [
+    activeCell,
+    activeSource,
+    getSelectionBoundingRect,
+    hideContextActionPalette,
+    isAnchorOutOfView,
+    selectionCellIds.length,
+  ]);
 
   useEffect(() => {
     if (!selectionIsRange) {
@@ -916,13 +976,13 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
     const shouldSkip = skipHideAfterContextMenuRef.current;
     if (shouldSkip) {
       skipHideAfterContextMenuRef.current = false;
-    } else if (selectionCellIds.length === 0 && prevCount > 0) {
+    } else if (activeSource === 'spreadsheet' && selectionCellIds.length === 0 && prevCount > 0) {
       hideContextActionPalette();
-    } else if (selectionCellIds.length === 1 && prevCount > 1) {
+    } else if (activeSource === 'spreadsheet' && selectionCellIds.length === 1 && prevCount > 1) {
       hideContextActionPalette();
     }
     prevSelectionCountRef.current = selectionCellIds.length;
-  }, [selectionCellIds.length, hideContextActionPalette]);
+  }, [activeSource, selectionCellIds.length, hideContextActionPalette]);
 
   useEffect(() => {
     if (!selectionIsRange) return;
@@ -951,11 +1011,40 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
 
   useEffect(() => {
     if (typeof document === 'undefined') return undefined;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (activeSource !== 'spreadsheet') return;
+      if (!sheetId) return;
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (target instanceof Element) {
+        if (target.closest('[data-context-action-palette]')) return;
+      }
+      const activeShell = document.querySelector<HTMLElement>(
+        `.qs-block-shell[data-block-id="${sheetId}"]`,
+      );
+      if (activeShell && activeShell.contains(target)) return;
+      // Protect palette-internal interactions; dismiss only when context leaves the active block.
+      hideContextActionPalette();
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+    };
+  }, [activeSource, hideContextActionPalette, sheetId]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
     const handleContextMenu = (event: MouseEvent) => {
       const target = event.target as HTMLElement;
       const isSpreadsheet =
         !!target.closest('.spreadsheet-grid-wrapper') || !!target.closest('.spreadsheet-cell');
       if (!isSpreadsheet) return;
+      if (sheetId) {
+        const activeShell = target.closest<HTMLElement>(
+          `.qs-block-shell[data-block-id="${sheetId}"]`,
+        );
+        if (!activeShell) return;
+      }
       event.preventDefault();
       const cell = target.closest('.spreadsheet-cell') as HTMLElement | null;
       if (!cell) return;

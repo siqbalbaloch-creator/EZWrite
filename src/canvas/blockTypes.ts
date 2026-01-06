@@ -50,6 +50,9 @@ export interface DerivedTableBlock extends BaseBlock {
   };
   columns: string[];
   rows: string[][];
+  summaryRowMeta?: Array<{
+    emphasized?: boolean;
+  }>;
   hasData: boolean;
   isStale?: boolean;
 }
