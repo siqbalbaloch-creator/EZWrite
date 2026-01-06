@@ -1,6 +1,6 @@
-node_modules
-dist
-.vite
+# Secrets (DO NOT COMMIT)
+src/Services/OpenAI_SecretKey.txt
 .env
-.env.*
-.DS_Store
+.env.local
+.env.production
+node_modules

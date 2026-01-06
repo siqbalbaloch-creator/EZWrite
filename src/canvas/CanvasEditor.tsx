@@ -19,6 +19,7 @@ import { CanvasSectionRenderer } from './CanvasSectionRenderer';
 import { arrayMove } from '@dnd-kit/sortable';
 import { getCommandPaletteController } from '../commandPalette/controller';
 import { DEFAULT_DERIVED_TABLE_INTENT } from './blockTypes';
+import { buildDerivedTableIntentExecutionPlan } from '../Services/intentService';
 import type {
   BaseBlock,
   BlockType,
@@ -528,6 +529,15 @@ const createDerivedTableBlock = (options: {
   const hasData =
     options.hasData ?? (options.values.length > 0 && options.columnNames.length > 0);
   const chartMeta = resolveChartability(options.columnNames, options.values);
+  const summaryRows = hasData
+    ? buildDerivedTableRows(options.range, options.columnNames, options.values)
+    : [];
+  void buildDerivedTableIntentExecutionPlan(normalizedIntent, {
+    columns: ['Column', 'Summary'],
+    rows: summaryRows,
+    sourceRange: options.range,
+    rowCount: options.values.length,
+  });
   return {
     id: options.blockId,
     type: 'derived_table',
@@ -545,9 +555,7 @@ const createDerivedTableBlock = (options: {
       rows: options.values,
     },
     columns: ['Column', 'Summary'],
-    rows: hasData
-      ? buildDerivedTableRows(options.range, options.columnNames, options.values)
-      : [],
+    rows: summaryRows,
     hasData,
     isStale: options.isStale ?? false,
   };
