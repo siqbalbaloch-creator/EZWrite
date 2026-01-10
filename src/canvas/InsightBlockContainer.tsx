@@ -18,6 +18,10 @@ import {
   getChartBlocks,
   subscribeChartBlocks,
 } from './chartRegistry';
+import {
+  clearInsightContent,
+  registerInsightContent,
+} from '../Services/presentationContentRegistry';
 
 const INSIGHT_FAILURE_MESSAGE = 'Insight could not be generated. Try again.';
 const INVALID_SOURCE_MESSAGE = 'Insights can only be generated from summaries or charts.';
@@ -99,6 +103,27 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
   useEffect(() => {
     latestStateRef.current = insightState;
   }, [insightState]);
+
+  useEffect(() => {
+    const hasContent = Boolean(
+      insightState.title && insightState.paragraphs.length > 0,
+    );
+    if (hasContent) {
+      registerInsightContent(block.id, {
+        title: insightState.title,
+        paragraphs: insightState.paragraphs,
+      });
+      return;
+    }
+    clearInsightContent(block.id);
+  }, [block.id, insightState.paragraphs, insightState.title]);
+
+  useEffect(
+    () => () => {
+      clearInsightContent(block.id);
+    },
+    [block.id],
+  );
 
   const updateInsight = useCallback(
     (updates: Partial<InsightBlock> | ((current: InsightBlock) => InsightBlock)) => {

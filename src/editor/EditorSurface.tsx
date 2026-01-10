@@ -10,36 +10,81 @@ import '../utils/resizableStyles.css';
 import { TextContext } from '../canvas/textContext';
 import { TextActionHandler } from '../ai/previewTypes';
 import CommandPalette from '../components/Editor/CommandPalette';
+import {
+  clearTextContent,
+  registerTextContent,
+} from '../Services/presentationContentRegistry';
 
 interface EditorSurfaceProps {
   blockId?: string;
+  content?: string;
+  onContentChange?: (html: string) => void;
   onTextContextChange?: (context: TextContext | null) => void;
   onTextActionRegister?: (blockId: string, handler: TextActionHandler | null) => void;
 }
 
 export const EditorSurface: React.FC<EditorSurfaceProps> = ({
   blockId,
+  content,
+  onContentChange,
   onTextContextChange,
   onTextActionRegister,
 }) => {
   const { getActiveDocument, updateDocument } = useEditorStore();
   const activeDoc = getActiveDocument();
+  const isContentControlled = content !== undefined;
+  const resolvedContent = isContentControlled ? content : activeDoc?.content || '';
   const editor = useEditor({
     extensions: editorExtensions,
-    content: activeDoc?.content || '',
+    content: resolvedContent,
     onUpdate: ({ editor }) => {
+      const html = editor.getHTML();
+      if (blockId) {
+        const plainText = editor.getText({ blockSeparator: '\n' });
+        registerTextContent(blockId, { title: '', paragraphs: [plainText] });
+      }
+      if (onContentChange) {
+        onContentChange(html);
+        return;
+      }
       if (activeDoc) {
-        const html = editor.getHTML();
         updateDocument(activeDoc.id, html);
       }
     },
   });
+  const registerPlainText = useCallback(() => {
+    if (!blockId || !editor) return;
+    const plainText = editor.getText({ blockSeparator: '\n' });
+    registerTextContent(blockId, { title: '', paragraphs: [plainText] });
+  }, [blockId, editor]);
 
   useEffect(() => {
-    if (!editor || !activeDoc) return;
+    if (!editor) return;
     enableImageWrapper();
     enableImageResize();
-  }, [editor, activeDoc]);
+  }, [editor]);
+
+  useEffect(() => {
+    if (!editor) return;
+    if (isContentControlled) {
+      if (content !== editor.getHTML()) {
+        editor.commands.setContent(content || '', false);
+      }
+      registerPlainText();
+      return;
+    }
+    if (activeDoc && activeDoc.content !== editor.getHTML()) {
+      editor.commands.setContent(activeDoc.content || '', false);
+    }
+  }, [activeDoc?.content, content, editor, isContentControlled, registerPlainText]);
+
+  useEffect(() => {
+    if (!blockId) return undefined;
+    registerPlainText();
+    return () => {
+      clearTextContent(blockId);
+    };
+  }, [blockId, registerPlainText]);
 
   const buildContext = useCallback((): TextContext => {
     const selection = editor.state.selection;
@@ -117,7 +162,7 @@ export const EditorSurface: React.FC<EditorSurfaceProps> = ({
     };
   }, [blockId, editor, onTextActionRegister]);
 
-  if (!editor || !activeDoc) {
+  if (!editor || (!activeDoc && !isContentControlled)) {
     return null;
   }
 

@@ -23,14 +23,26 @@ import {
   applyDerivedTableIntentExecutionPlan,
   buildDerivedTableIntentExecutionPlan,
 } from '../Services/intentService';
+import { buildPresentationMap, type PresentationMap } from '../Services/presentationMappingService';
+import { buildPresentationExportModel } from '../Services/presentationExportModel';
+import type { PresentationPreviewSource } from '../Services/presentationPreviewState';
+import {
+  clearTextContent,
+  clearSpreadsheetContent,
+  convertHtmlToPlainText,
+  registerTextContent,
+  registerSpreadsheetContent,
+} from '../Services/presentationContentRegistry';
 import type {
   BaseBlock,
   BlockType,
   CanvasSection,
   CanvasState,
+  ChartBlock,
   DerivedTableBlock,
   InsightBlock,
   SpreadsheetViewBlock,
+  TextBlock,
 } from './blockTypes';
 import { TextContext } from './textContext';
 import { TextActionHandler, TextPreviewPayload } from '../ai/previewTypes';
@@ -170,6 +182,71 @@ const TEXT_PREVIEW_TRANSFORMS: Record<
 };
 
 const SCROLL_IDLE_MS = 320;
+const DEV_EXPORT_DEBUG = false;
+
+const buildTextSignature = (text: string) => {
+  const head = text.slice(0, 24);
+  const tail = text.slice(-24);
+  return `${text.length}:${head}:${tail}`;
+};
+
+const normalizeCellText = (value: unknown) => {
+  if (value === null || value === undefined) return '';
+  return String(value);
+};
+
+const buildGridPlainText = (
+  rows: number,
+  cols: number,
+  getValue: (row: number, col: number) => string,
+) => {
+  let maxRow = -1;
+  let maxCol = -1;
+  for (let r = 0; r < rows; r += 1) {
+    for (let c = 0; c < cols; c += 1) {
+      const value = getValue(r, c);
+      if (value.trim()) {
+        maxRow = Math.max(maxRow, r);
+        maxCol = Math.max(maxCol, c);
+      }
+    }
+  }
+  if (maxRow < 0 || maxCol < 0) return '';
+
+  const lines: string[] = [];
+  for (let r = 0; r <= maxRow; r += 1) {
+    const rowValues: string[] = [];
+    for (let c = 0; c <= maxCol; c += 1) {
+      rowValues.push(getValue(r, c));
+    }
+    lines.push(rowValues.join(' | '));
+  }
+  return lines.join('\n');
+};
+
+const buildTablePlainText = (table: TableData) => {
+  const columns = table.columns ?? [];
+  const rows = table.rowData ?? [];
+  if (rows.length > 0 && columns.length > 0) {
+    return buildGridPlainText(rows.length, columns.length, (row, col) => {
+      const rowEntry = rows[row];
+      const columnId = columns[col]?.id;
+      const value = rowEntry && columnId ? rowEntry.values?.[columnId] : undefined;
+      if (value !== undefined && value !== null) {
+        return normalizeCellText(value);
+      }
+      const cellId = getCellId(row, col);
+      const fallback = table.cells?.[cellId]?.value ?? null;
+      return normalizeCellText(fallback);
+    });
+  }
+
+  return buildGridPlainText(table.rows, table.cols, (row, col) => {
+    const cellId = getCellId(row, col);
+    const value = table.cells?.[cellId]?.value ?? null;
+    return normalizeCellText(value);
+  });
+};
 
 interface CanvasEditorProps {
   document: Document;
@@ -180,6 +257,7 @@ interface CanvasEditorProps {
     payload: TextPreviewPayload | null,
     actions?: { onApply: () => void; onCancel: () => void },
   ) => void;
+  onPresentationMapChange?: (source: PresentationPreviewSource) => void;
 }
 
 const createDefaultSections = (): CanvasSection[] => [
@@ -748,6 +826,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   onSuggestionsChange = () => {},
   onRegisterPreviewHandler,
   onPreviewStateChange,
+  onPresentationMapChange,
 }) => {
   void document;
   void projectId;
@@ -765,6 +844,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const activeCell = useSpreadsheetStore((s) => s.activeCell);
   const headerRowEnabled = useSpreadsheetStore((s) => s.headerRowEnabled);
   const activeTableId = useSpreadsheetStore((s) => s.activeTableId);
+  const spreadsheetDataVersion = useSpreadsheetStore((s) => s.dataVersion);
   const activeSurfaceId = useSpreadsheetStore((s) => s.activeSurfaceId);
   const clearSpreadsheetSelection = useSpreadsheetStore((s) => s.clearSelection);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
@@ -784,11 +864,120 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const previewPayloadRef = useRef<TextPreviewPayload | null>(null);
   const textActionHandlers = useRef<Map<string, TextActionHandler>>(new Map());
   const derivedStoreVersionsRef = useRef<Record<string, number | null>>({});
+  const presentationMapRef = useRef<PresentationMap | null>(null);
+  const textHydrationSignaturesRef = useRef<Record<string, string>>({});
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
   const [lastInteractionTs, setLastInteractionTs] = useState<number>(0);
   const lastInteractionRef = useRef<number>(0);
   const scrollIdleTimeoutRef = useRef<number | null>(null);
+
+  const table = useDataStoreStore((s) =>
+    activeTableId ? s.getTable(activeTableId) : null,
+  );
+  const getTable = useDataStoreStore((s) => s.getTable);
+
+  const hydrateTextRegistry = useCallback(
+    (state: CanvasState) => {
+      // Text editors mount lazily; hydrate from stored HTML so export stays deterministic.
+      const nextSignatures: Record<string, string> = {};
+      state.sections.forEach((section) => {
+        section.blocks.forEach((block) => {
+          if (block.type === 'text') {
+            const textBlock = block as TextBlock;
+            const plainText = convertHtmlToPlainText(textBlock.content ?? '');
+            const signature = buildTextSignature(plainText);
+            nextSignatures[block.id] = signature;
+            if (textHydrationSignaturesRef.current[block.id] === signature) return;
+            registerTextContent(block.id, { title: '', paragraphs: [plainText] });
+            return;
+          }
+            if (block.type === 'spreadsheet') {
+              const spreadsheetBlock = block as SpreadsheetViewBlock;
+              const store = getSpreadsheetStoreByBlockId(spreadsheetBlock.id);
+              let plainText = '';
+              const table = getTable(spreadsheetBlock.tableId);
+              if (table) {
+                plainText = buildTablePlainText(table);
+              }
+              if (!plainText && store) {
+                const sheetState = store.getState();
+                plainText = buildGridPlainText(sheetState.rows, sheetState.cols, (row, col) => {
+                  const cellId = getCellId(row, col);
+                  const value = sheetState.getCell(cellId)?.value;
+                  return normalizeCellText(value);
+                });
+              }
+              const signature = buildTextSignature(plainText);
+              nextSignatures[block.id] = signature;
+            if (textHydrationSignaturesRef.current[block.id] === signature) return;
+            registerSpreadsheetContent(block.id, plainText);
+          }
+        });
+      });
+
+      Object.keys(textHydrationSignaturesRef.current).forEach((blockId) => {
+        if (!nextSignatures[blockId]) {
+          clearTextContent(blockId);
+          clearSpreadsheetContent(blockId);
+        }
+      });
+
+      textHydrationSignaturesRef.current = nextSignatures;
+    },
+    [
+      clearSpreadsheetContent,
+      clearTextContent,
+      convertHtmlToPlainText,
+      getTable,
+      registerSpreadsheetContent,
+      registerTextContent,
+    ],
+  );
+
+  useEffect(() => {
+    hydrateTextRegistry(canvasState);
+  }, [canvasState, hydrateTextRegistry, spreadsheetDataVersion]);
+
+  useEffect(() => {
+    const nextMap = buildPresentationMap(canvasState);
+    presentationMapRef.current = nextMap;
+    const source: PresentationPreviewSource = {
+      map: nextMap,
+      sectionCount: canvasState.sections.length,
+      blockCount: canvasState.sections.reduce(
+        (acc, section) => acc + section.blocks.length,
+        0,
+      ),
+    };
+    onPresentationMapChange?.(source);
+
+    if (DEV_EXPORT_DEBUG) {
+      // Debug snapshot only; export stays deterministic and non-mutating.
+      const exportModel = buildPresentationExportModel({
+        presentationId: document?.id ?? 'canvas',
+        tone: 'executive',
+        source,
+      });
+      exportModel.slides.forEach((slide) => {
+        const summary = slide.contentBlocks.map((block) => {
+          const text =
+            block.kind === 'text'
+              ? block.text
+              : block.kind === 'insight'
+                ? block.text
+                : block.kind === 'derived_table'
+                  ? block.summary
+                  : block.caption;
+          return `${block.kind}:${text.length}`;
+        });
+        console.log(
+          `[ExportDebug] ${slide.slideId} "${slide.title}" blocks=${slide.contentBlocks.length}`,
+          summary,
+        );
+      });
+    }
+  }, [canvasState, document?.id, onPresentationMapChange]);
 
   // Focus manager (runtime-only UI state):
   // - Interaction sets focus immediately; lastInteractionTs tracks precedence.
@@ -1135,11 +1324,6 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     dispatch({ type: 'UPDATE_SECTION_TITLE', sectionId, title });
   };
 
-  const table = useDataStoreStore((s) =>
-    activeTableId ? s.getTable(activeTableId) : null,
-  );
-  const getTable = useDataStoreStore((s) => s.getTable);
-
   const generateBlockId = useCallback(
     () => `block-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     [],
@@ -1159,6 +1343,31 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     [canvasState.sections],
   );
 
+  const handleTextBlockContentChange = useCallback(
+    (blockId: string, content: string) => {
+      const location = findCanvasSectionForBlock(blockId);
+      if (!location) return;
+      const section = canvasState.sections.find(
+        (item) => item.id === location.sectionId,
+      );
+      if (!section) return;
+      const block = section.blocks.find((item) => item.id === blockId);
+      if (!block || block.type !== 'text') return;
+      const textBlock = block as TextBlock;
+      if (textBlock.content === content) return;
+      dispatch({
+        type: 'UPDATE_BLOCK',
+        sectionId: location.sectionId,
+        blockId,
+        block: {
+          ...textBlock,
+          content,
+        },
+      });
+    },
+    [canvasState.sections, dispatch, findCanvasSectionForBlock],
+  );
+
   const handleAddBlockRequest = (sectionId: string) => {
     setActiveAddMenuSectionId((prev) =>
       prev === sectionId ? null : sectionId,
@@ -1175,7 +1384,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         block = {
           id: blockId,
           type,
-          content: 'New text block',
+          content: '',
         };
         break;
       case 'chart':
@@ -1379,6 +1588,42 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     [canvasState.sections, dispatch],
   );
 
+  const handleChartUpdate = useCallback(
+    (
+      sectionId: string,
+      blockId: string,
+      updates: Partial<ChartBlock> | ((block: ChartBlock) => ChartBlock),
+    ) => {
+      const section = canvasState.sections.find((sec) => sec.id === sectionId);
+      if (!section) return;
+      const block = section.blocks.find((blk) => blk.id === blockId);
+      if (!block || block.type !== 'chart') return;
+      const current = block as ChartBlock;
+      const next =
+        typeof updates === 'function' ? updates(current) : { ...current, ...updates };
+      if (next === current) return;
+      const normalized: ChartBlock = {
+        ...current,
+        ...next,
+        id: current.id,
+        type: 'chart',
+      };
+      const hasChanges = Object.keys(normalized).some(
+        (key) =>
+          normalized[key as keyof ChartBlock] !==
+          current[key as keyof ChartBlock],
+      );
+      if (!hasChanges) return;
+      dispatch({
+        type: 'UPDATE_BLOCK',
+        sectionId,
+        blockId: current.id,
+        block: normalized,
+      });
+    },
+    [canvasState.sections, dispatch],
+  );
+
   const handleDeleteBlock = (sectionId: string, blockId: string) => {
     dispatch({ type: 'DELETE_BLOCK', sectionId, blockId });
   };
@@ -1541,12 +1786,14 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         onReorderBlock={handleReorderBlock}
         onTextContextChange={handleTextContextChange}
         onTextActionRegister={handleTextActionRegister}
+        onTextBlockContentChange={handleTextBlockContentChange}
         onBlockPointerDown={handleBlockPointerDown}
         onBlockFocus={handleBlockFocus}
         onBlockFocusIn={handleBlockFocusIn}
         focusedBlockId={focusedBlockId}
         onBlockRequestRegenerate={handleDerivedTableRegenerate}
         onInsightUpdate={handleInsightUpdate}
+        onChartUpdate={handleChartUpdate}
         onCanvasPointerDown={handleCanvasBackgroundPointerDown}
       />
 

@@ -273,6 +273,91 @@
   gap: 10px;
 }
 
+.ai-presentation-card {
+  border-radius: 12px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: #ffffff;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: inset 0 0 0 1px rgba(99, 102, 241, 0.06);
+}
+
+.ai-presentation-card-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.ai-presentation-card-subtitle {
+  margin: 0;
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.ai-presentation-card-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ai-presentation-action {
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.2);
+  background: #ffffff;
+  padding: 6px 14px;
+  font-size: 12px;
+  cursor: pointer;
+  color: #0f172a;
+  font-weight: 600;
+  line-height: 1.1;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  transition: background 0.16s ease-out, border-color 0.16s ease-out,
+    box-shadow 0.16s ease-out, color 0.16s ease-out;
+}
+
+.ai-presentation-action:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.28);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+}
+
+.ai-presentation-action:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.35), 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.ai-presentation-action--primary {
+  border-color: rgba(14, 165, 233, 0.65);
+  background: #f0f9ff;
+  color: #0f172a;
+  box-shadow: inset 0 0 0 1px rgba(14, 165, 233, 0.08),
+    0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.ai-presentation-action--primary:hover:not(:disabled) {
+  background: #e0f2fe;
+  border-color: rgba(14, 165, 233, 0.75);
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.1);
+}
+
+.ai-presentation-action--primary:focus-visible {
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.3), 0 2px 6px rgba(14, 165, 233, 0.25);
+}
+
+.ai-presentation-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+.ai-presentation-action--primary:disabled {
+  color: #334155;
+  background: #f8fafc;
+  border-color: rgba(14, 165, 233, 0.5);
+}
+
 .ai-preview-button {
   border-radius: 999px;
   border: 1px solid rgba(15, 23, 42, 0.2);
@@ -376,5 +461,9 @@
     transition: none;
     transform: none !important;
     box-shadow: none !important;
+  }
+
+  .ai-presentation-action {
+    transition: none;
   }
 }

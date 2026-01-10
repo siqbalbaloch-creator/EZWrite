@@ -77,11 +77,16 @@ export interface CanvasState {
 export type BlockRendererOptions = {
   onTextContextChange?: (context: TextContext | null) => void;
   onTextActionRegister?: (blockId: string, handler: TextActionHandler | null) => void;
+  onTextBlockContentChange?: (blockId: string, content: string) => void;
   onBlockRequestDelete?: (blockId: string) => void;
   onBlockRequestRegenerate?: (blockId: string, intent?: string) => void;
   onInsightUpdate?: (
     blockId: string,
     updates: Partial<InsightBlock> | ((block: InsightBlock) => InsightBlock),
+  ) => void;
+  onChartUpdate?: (
+    blockId: string,
+    updates: Partial<ChartBlock> | ((block: ChartBlock) => ChartBlock),
   ) => void;
 };
 

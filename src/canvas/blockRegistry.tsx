@@ -17,6 +17,7 @@ import {
   DerivedTableBlock,
   InsightBlock,
   SpreadsheetViewBlock,
+  TextBlock,
 } from './blockTypes';
 
 const PlaceholderLayout: React.FC<{ children: React.ReactNode; label: string }> = ({
@@ -29,17 +30,33 @@ const PlaceholderLayout: React.FC<{ children: React.ReactNode; label: string }> 
   </div>
 );
 
-const renderTextBlock: BlockRenderer = (block, options) => (
-  <EditorSurface
-    blockId={block.id}
-    onTextContextChange={options?.onTextContextChange}
-    onTextActionRegister={options?.onTextActionRegister}
-  />
-);
+const renderTextBlock: BlockRenderer = (block, options) => {
+  const textBlock = block as TextBlock;
+  return (
+    <EditorSurface
+      blockId={textBlock.id}
+      content={textBlock.content ?? ''}
+      onContentChange={(html) =>
+        options?.onTextBlockContentChange?.(textBlock.id, html)
+      }
+      onTextContextChange={options?.onTextContextChange}
+      onTextActionRegister={options?.onTextActionRegister}
+    />
+  );
+};
 
-const renderChartBlock = (block: BaseBlock) => {
+const renderChartBlock = (block: BaseBlock, options?: BlockRendererOptions) => {
   const chartBlock = block as ChartBlock;
-  return <ChartBlockView block={chartBlock} />;
+  return (
+    <ChartBlockView
+      block={chartBlock}
+      onRequestUpdate={
+        options?.onChartUpdate
+          ? (updates) => options.onChartUpdate?.(chartBlock.id, updates)
+          : undefined
+      }
+    />
+  );
 };
 
 const DerivedTableRegistryBridge: React.FC<{

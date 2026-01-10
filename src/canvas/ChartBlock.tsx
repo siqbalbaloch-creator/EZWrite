@@ -193,7 +193,12 @@ const useDerivedTables = () => {
   };
 };
 
-export const ChartBlockView: React.FC<{ block: ChartBlock }> = ({ block }) => {
+export const ChartBlockView: React.FC<{
+  block: ChartBlock;
+  onRequestUpdate?: (
+    updates: Partial<ChartBlock> | ((block: ChartBlock) => ChartBlock),
+  ) => void;
+}> = ({ block, onRequestUpdate }) => {
   const { tables, getById } = useDerivedTables();
   const prefersReducedMotion = usePrefersReducedMotion();
   const [selectedTableId, setSelectedTableId] = useState(
@@ -236,6 +241,27 @@ export const ChartBlockView: React.FC<{ block: ChartBlock }> = ({ block }) => {
       setChartKind(block.chartType);
     }
   }, [block.chartType]);
+
+  useEffect(() => {
+    if (!onRequestUpdate) return;
+    const normalizedTableId = selectedTableId.trim() || undefined;
+    const currentTableId = block.derivedTableBlockId?.trim() || undefined;
+    const updates: Partial<ChartBlock> = {};
+    if (currentTableId !== normalizedTableId) {
+      updates.derivedTableBlockId = normalizedTableId;
+    }
+    if (block.chartType !== chartKind) {
+      updates.chartType = chartKind;
+    }
+    if (Object.keys(updates).length === 0) return;
+    onRequestUpdate(updates);
+  }, [
+    block.chartType,
+    block.derivedTableBlockId,
+    chartKind,
+    onRequestUpdate,
+    selectedTableId,
+  ]);
 
   useEffect(() => {
     const nextUpdatedAt =
@@ -295,8 +321,6 @@ export const ChartBlockView: React.FC<{ block: ChartBlock }> = ({ block }) => {
   }, [derivedTable, isChartable]);
 
   const sourceUnavailable = Boolean(selectedTableId && !derivedTable);
-  const showSelector =
-    tables.length > 1 || !selectedTableId || sourceUnavailable;
   const chartToggleDisabled = Boolean(derivedTable && !derivedTable.isChartable);
   const chartToggleTooltip = chartToggleDisabled
     ? "This summary doesn't contain a single numeric metric suitable for charting."
@@ -486,35 +510,29 @@ export const ChartBlockView: React.FC<{ block: ChartBlock }> = ({ block }) => {
       <div style={controlsStyle}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <span style={labelStyle}>Source</span>
-          {showSelector ? (
-            <select
-              value={selectedTableId}
-              onChange={(event) => setSelectedTableId(event.target.value)}
-              style={selectorStyle}
-              disabled={tables.length === 0}
-              aria-label="Derived table source"
-            >
-              <option value="">Unassigned</option>
-              {tables.map((table) => (
-                <option
-                  key={table.id}
-                  value={table.id}
-                  disabled={!table.isChartable}
-                  title={
-                    table.isChartable
-                      ? undefined
-                      : "This summary can't be visualized as a chart."
-                  }
-                >
-                  {formatDerivedTableOptionLabel(table)}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <span style={{ fontSize: '0.85rem', color: '#111827' }}>
-              {derivedTable ? formatDerivedTableOptionLabel(derivedTable) : 'Unassigned'}
-            </span>
-          )}
+          <select
+            value={selectedTableId}
+            onChange={(event) => setSelectedTableId(event.target.value)}
+            style={selectorStyle}
+            disabled={tables.length === 0}
+            aria-label="Derived table source"
+          >
+            <option value="">Unassigned</option>
+            {tables.map((table) => (
+              <option
+                key={table.id}
+                value={table.id}
+                disabled={!table.isChartable}
+                title={
+                  table.isChartable
+                    ? undefined
+                    : "This summary can't be visualized as a chart."
+                }
+              >
+                {formatDerivedTableOptionLabel(table)}
+              </option>
+            ))}
+          </select>
           {updatedLabel && derivedTable && (
             <span style={{ fontSize: '0.75rem', color: '#6b7280' }}>
               Updated {updatedLabel}

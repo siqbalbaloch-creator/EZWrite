@@ -17,6 +17,17 @@ import './components/Tables/NotionTable.css';
 import { type Suggestion } from './commandPalette/suggestions/AISuggestionGenerator';
 import { TextPreviewPayload } from './ai/previewTypes';
 import { ContextActionPaletteController } from './components/ContextActionPaletteController';
+import { PresentationPreviewPanel } from './components/Presentation/PresentationPreviewPanel';
+import {
+  buildPresentationMapKey,
+  getPresentationPreviewEligibility,
+  type PresentationPreviewSource,
+  type PresentationTone,
+} from './Services/presentationPreviewState';
+import { buildPresentationExportModel } from './Services/presentationExportModel';
+import { buildPresentationPptxBuffer } from './Services/presentationPptxExporter';
+import { save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { writeFile } from '@tauri-apps/plugin-fs';
 
 type AppView = 'welcome' | 'workspace';
 
@@ -33,6 +44,17 @@ function App() {
     { onApply?: () => void; onCancel?: () => void } | null
   >(null);
   const previewHandlerRef = useRef<(suggestion: Suggestion) => void>(() => {});
+  const [presentationSource, setPresentationSource] =
+    useState<PresentationPreviewSource | null>(null);
+  const [presentationPreviewOpen, setPresentationPreviewOpen] = useState(false);
+  const [presentationPreviewDismissed, setPresentationPreviewDismissed] = useState(false);
+  const [presentationTone, setPresentationTone] = useState<PresentationTone>('executive');
+  const [removedSlideIds, setRemovedSlideIds] = useState<Set<string>>(new Set());
+  const [presentationExportStatus, setPresentationExportStatus] = useState<
+    { kind: 'success' | 'error'; message: string } | null
+  >(null);
+  const presentationExportStatusTimer = useRef<number | null>(null);
+  const presentationMapKeyRef = useRef<string>('');
 
   // 🗄️ INITIALIZE CENTRAL DATA STORE
   const { dataStore, initDataStore } = useDataStoreStore();
@@ -67,6 +89,114 @@ function App() {
   const handleSuggestionSelect = useCallback((suggestion: Suggestion) => {
     previewHandlerRef.current?.(suggestion);
   }, []);
+
+  const handlePresentationMapChange = useCallback(
+    (source: PresentationPreviewSource) => {
+      setPresentationSource(source);
+    },
+    [],
+  );
+
+  const resetPresentationPreviewState = useCallback(() => {
+    setPresentationPreviewOpen(false);
+    setPresentationTone('executive');
+    setRemovedSlideIds(new Set());
+    setPresentationExportStatus(null);
+    if (presentationExportStatusTimer.current) {
+      window.clearTimeout(presentationExportStatusTimer.current);
+      presentationExportStatusTimer.current = null;
+    }
+  }, []);
+
+  const handlePresentationPreviewOpen = useCallback(() => {
+    setPresentationPreviewOpen(true);
+  }, []);
+
+  const handlePresentationPreviewClose = useCallback(() => {
+    resetPresentationPreviewState();
+  }, [resetPresentationPreviewState]);
+
+  const handlePresentationPreviewDismiss = useCallback(() => {
+    setPresentationPreviewDismissed(true);
+    resetPresentationPreviewState();
+  }, [resetPresentationPreviewState]);
+
+  const setExportStatus = useCallback((status: { kind: 'success' | 'error'; message: string }) => {
+    setPresentationExportStatus(status);
+    if (presentationExportStatusTimer.current) {
+      window.clearTimeout(presentationExportStatusTimer.current);
+    }
+    presentationExportStatusTimer.current = window.setTimeout(() => {
+      setPresentationExportStatus(null);
+      presentationExportStatusTimer.current = null;
+    }, 3600);
+  }, []);
+
+  const handleTogglePresentationSlide = useCallback((slideId: string) => {
+    setRemovedSlideIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(slideId)) {
+        next.delete(slideId);
+      } else {
+        next.add(slideId);
+      }
+      return next;
+    });
+  }, []);
+
+  const presentationEligibility = getPresentationPreviewEligibility(presentationSource);
+  const includedSlideCount = presentationSource
+    ? presentationSource.map.slides.filter((slide) => !removedSlideIds.has(slide.slideId)).length
+    : 0;
+
+  const handlePresentationExport = useCallback(async () => {
+    if (!presentationSource) return;
+    if (includedSlideCount === 0) {
+      setExportStatus({
+        kind: 'error',
+        message: 'No slides selected for export.',
+      });
+      return;
+    }
+
+    try {
+      const exportModel = buildPresentationExportModel({
+        presentationId: activeDoc?.id ?? 'presentation',
+        tone: presentationTone,
+        source: presentationSource,
+        removedSlideIds,
+      });
+      const pptxBuffer = await buildPresentationPptxBuffer(exportModel);
+
+      const baseTitle = activeDoc?.title?.trim() || 'Presentation';
+      const defaultName = `${baseTitle}_Presentation.pptx`;
+      const path = await saveDialog({
+        filters: [{ name: 'PowerPoint', extensions: ['pptx'] }],
+        defaultPath: defaultName,
+      });
+
+      if (!path) return;
+      await writeFile(path, pptxBuffer);
+      setExportStatus({
+        kind: 'success',
+        message: 'PowerPoint export complete.',
+      });
+    } catch (error) {
+      console.error('Presentation export failed:', error);
+      setExportStatus({
+        kind: 'error',
+        message: 'Export failed. Please try again.',
+      });
+    }
+  }, [
+    activeDoc?.id,
+    activeDoc?.title,
+    includedSlideCount,
+    presentationSource,
+    presentationTone,
+    removedSlideIds,
+    setExportStatus,
+  ]);
 
   // Handle create new project
   const handleCreateProject = () => {
@@ -142,6 +272,7 @@ function App() {
             onSuggestionsChange={setCanvasSuggestions}
             onRegisterPreviewHandler={handleRegisterPreviewHandler}
             onPreviewStateChange={handlePreviewStateChange}
+            onPresentationMapChange={handlePresentationMapChange}
           />
         );
 
@@ -156,8 +287,28 @@ function App() {
       setCanvasSuggestions([]);
       setCanvasPreview(null);
       setCanvasPreviewActions(null);
+      setPresentationSource(null);
+      setPresentationPreviewDismissed(false);
+      resetPresentationPreviewState();
+      presentationMapKeyRef.current = '';
     }
-  }, [activeDoc?.type]);
+  }, [activeDoc?.type, resetPresentationPreviewState]);
+
+  useEffect(() => {
+    if (!presentationSource) return;
+    const nextKey = buildPresentationMapKey(presentationSource.map);
+    if (presentationMapKeyRef.current && presentationMapKeyRef.current !== nextKey) {
+      setPresentationPreviewDismissed(false);
+      resetPresentationPreviewState();
+    }
+    presentationMapKeyRef.current = nextKey;
+  }, [presentationSource, resetPresentationPreviewState]);
+
+  useEffect(() => {
+    if (!presentationEligibility.isEligible && presentationPreviewOpen) {
+      resetPresentationPreviewState();
+    }
+  }, [presentationEligibility.isEligible, presentationPreviewOpen, resetPresentationPreviewState]);
 
   // Render Welcome Page or Workspace
   if (currentView === 'welcome') {
@@ -193,6 +344,15 @@ function App() {
             onSuggestionSelect={handleSuggestionSelect}
             onPreviewApply={canvasPreviewActions?.onApply}
             onPreviewCancel={canvasPreviewActions?.onCancel}
+            presentationSuggestion={{
+              isVisible:
+                activeDoc?.type === 'canvas' &&
+                presentationEligibility.isEligible &&
+                !presentationPreviewDismissed,
+              isPreviewOpen: presentationPreviewOpen,
+              onPreview: handlePresentationPreviewOpen,
+              onDismiss: handlePresentationPreviewDismiss,
+            }}
           />
         )}
 
@@ -221,6 +381,21 @@ function App() {
 
       {/* Table of Contents (absolutely positioned) */}
       <TableOfContents />
+      {presentationPreviewOpen &&
+        presentationSource &&
+        presentationEligibility.isEligible && (
+          <PresentationPreviewPanel
+            source={presentationSource}
+            tone={presentationTone}
+            removedSlideIds={removedSlideIds}
+            onToggleSlide={handleTogglePresentationSlide}
+            onToneChange={setPresentationTone}
+            onClose={handlePresentationPreviewClose}
+            onExport={handlePresentationExport}
+            exportDisabled={includedSlideCount === 0}
+            exportStatus={presentationExportStatus}
+          />
+        )}
     </div>
   </ContextActionPaletteController>
 );

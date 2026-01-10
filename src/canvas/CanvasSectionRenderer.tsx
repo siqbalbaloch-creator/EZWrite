@@ -21,6 +21,7 @@ import type {
   BlockType,
   BaseBlock,
   CanvasSection,
+  ChartBlock,
   InsightBlock,
 } from './blockTypes';
 import { TextContext } from './textContext';
@@ -55,9 +56,15 @@ interface CanvasSectionRendererProps {
     blockId: string,
     updates: Partial<InsightBlock> | ((block: InsightBlock) => InsightBlock),
   ) => void;
+  onChartUpdate?: (
+    sectionId: string,
+    blockId: string,
+    updates: Partial<ChartBlock> | ((block: ChartBlock) => ChartBlock),
+  ) => void;
   onReorderBlock?: (sectionId: string, from: number, to: number) => void;
   onTextContextChange?: (context: TextContext | null) => void;
   onTextActionRegister?: (blockId: string, handler: TextActionHandler | null) => void;
+  onTextBlockContentChange?: (blockId: string, content: string) => void;
   onBlockPointerDown?: (block: BaseBlock) => void;
   onBlockFocus?: (blockId: string) => void;
   onBlockFocusIn?: (blockId: string) => void;
@@ -74,12 +81,18 @@ interface BlockItemProps {
   onRequestFocus: (blockId: string) => void;
   onTextContextChange?: (context: TextContext | null) => void;
   onTextActionRegister?: (blockId: string, handler: TextActionHandler | null) => void;
+  onTextBlockContentChange?: (blockId: string, content: string) => void;
   onBlockPointerDown?: (block: BaseBlock) => void;
   onBlockRequestRegenerate?: (sectionId: string, blockId: string, intent?: string) => void;
   onInsightUpdate?: (
     sectionId: string,
     blockId: string,
     updates: Partial<InsightBlock> | ((block: InsightBlock) => InsightBlock),
+  ) => void;
+  onChartUpdate?: (
+    sectionId: string,
+    blockId: string,
+    updates: Partial<ChartBlock> | ((block: ChartBlock) => ChartBlock),
   ) => void;
   onBlockFocusIn?: (blockId: string) => void;
 }
@@ -93,9 +106,11 @@ const BlockItem: React.FC<BlockItemProps> = ({
   onRequestFocus,
   onTextContextChange,
   onTextActionRegister,
+  onTextBlockContentChange,
   onBlockPointerDown,
   onBlockRequestRegenerate,
   onInsightUpdate,
+  onChartUpdate,
   onBlockFocusIn,
 }) => {
   const {
@@ -179,15 +194,18 @@ const BlockItem: React.FC<BlockItemProps> = ({
           </button>
         </div>
       </div>
-        <div className="canvas-block-content">
+      <div className="canvas-block-content">
           {renderer(block, {
             onTextContextChange,
             onTextActionRegister,
+            onTextBlockContentChange,
             onBlockRequestDelete: (blockId) => onDeleteBlock?.(sectionId, blockId),
             onBlockRequestRegenerate: (blockId, intent) =>
               onBlockRequestRegenerate?.(sectionId, blockId, intent),
             onInsightUpdate: (blockId, updates) =>
               onInsightUpdate?.(sectionId, blockId, updates),
+            onChartUpdate: (blockId, updates) =>
+              onChartUpdate?.(sectionId, blockId, updates),
           })}
         </div>
       {portalHostRef.current &&
@@ -231,9 +249,11 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
   onDeleteBlock,
   onBlockRequestRegenerate,
   onInsightUpdate,
+  onChartUpdate,
   onReorderBlock,
   onTextContextChange,
   onTextActionRegister,
+  onTextBlockContentChange,
   onBlockPointerDown,
   onBlockFocus,
   onBlockFocusIn,
@@ -312,10 +332,12 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
                           onDeleteBlock={onDeleteBlock}
                           onBlockRequestRegenerate={onBlockRequestRegenerate}
                           onInsightUpdate={onInsightUpdate}
+                          onChartUpdate={onChartUpdate}
                           focusedBlockId={focusedBlockId}
                           onRequestFocus={handleBlockFocus}
                           onTextContextChange={onTextContextChange}
                           onTextActionRegister={onTextActionRegister}
+                          onTextBlockContentChange={onTextBlockContentChange}
                           onBlockPointerDown={onBlockPointerDown}
                           onBlockFocusIn={onBlockFocusIn}
                         />

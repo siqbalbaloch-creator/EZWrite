@@ -11,6 +11,12 @@ interface AIAssistantPanelProps {
   onSuggestionSelect?: (suggestion: Suggestion) => void;
   onPreviewApply?: () => void;
   onPreviewCancel?: () => void;
+  presentationSuggestion?: {
+    isVisible: boolean;
+    isPreviewOpen: boolean;
+    onPreview: () => void;
+    onDismiss: () => void;
+  };
 }
 
 const modePlaceholder = 'Tell the assistant what you are working on...';
@@ -21,6 +27,7 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
   onSuggestionSelect,
   onPreviewApply,
   onPreviewCancel,
+  presentationSuggestion,
 }) => {
   const { getActiveDocument } = useEditorStore();
   const activeDoc = getActiveDocument();
@@ -36,6 +43,9 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
 
   const safeSuggestions = canvasSuggestions ?? [];
   const panelClasses = prompt ? 'ai-panel ai-panel-has-input' : 'ai-panel';
+  const showPresentationSuggestion = presentationSuggestion?.isVisible ?? false;
+  const presentationPreviewOpen = presentationSuggestion?.isPreviewOpen ?? false;
+  const presentationPreviewLabel = 'Preview outline';
 
   return (
     <div className={panelClasses}>
@@ -99,6 +109,33 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
                 onClick={() => onPreviewApply?.()}
               >
                 Apply
+              </button>
+            </div>
+          </section>
+        )}
+        {showPresentationSuggestion && (
+          <section className="ai-presentation-card">
+            <p className="ai-presentation-card-title">
+              This document is ready to become a presentation.
+            </p>
+            <p className="ai-presentation-card-subtitle">
+              Preview presentation outline
+            </p>
+            <div className="ai-presentation-card-actions">
+              <button
+                type="button"
+                className="ai-presentation-action ai-presentation-action--primary"
+                onClick={() => presentationSuggestion?.onPreview()}
+                disabled={presentationPreviewOpen}
+              >
+                {presentationPreviewLabel}
+              </button>
+              <button
+                type="button"
+                className="ai-presentation-action"
+                onClick={() => presentationSuggestion?.onDismiss()}
+              >
+                Dismiss
               </button>
             </div>
           </section>
