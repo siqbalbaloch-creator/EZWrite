@@ -23,6 +23,7 @@ import {
   Underline,
   TextCursor,
   Trash2,
+  Flag,
 } from 'lucide-react';
 import { applyTextFormattingAction, type TextFormattingAction } from './textFormattingActions';
 import { useContextActionPaletteController } from '../../components/ContextActionPaletteController';
@@ -30,6 +31,7 @@ import {
   type ContextActionItem,
   type OverflowGroupConfig,
 } from '../../components/ContextActionPalette';
+import { generateParagraphNodeId } from '../../editor/paragraphNodeIds';
 
 const ColorSwatchIcon: React.FC<{ color?: string | null }> = ({ color }) => (
   <span
@@ -79,6 +81,7 @@ const TEXT_OVERFLOW_GROUPS: OverflowGroupConfig[] = [
 interface CommandPaletteProps {
   editor: Editor | null;
   blockId?: string | null;
+  onMarkAssertion?: (blockId: string, payload: { nodeId: string }) => void;
 }
 
 const buildSelectionRect = (): { left: number; right: number; top: number; bottom: number } | null => {
@@ -95,7 +98,11 @@ const buildSelectionRect = (): { left: number; right: number; top: number; botto
   };
 };
 
-const CommandPalette: React.FC<CommandPaletteProps> = ({ editor }) => {
+const CommandPalette: React.FC<CommandPaletteProps> = ({
+  editor,
+  blockId,
+  onMarkAssertion,
+}) => {
   const controller = useContextActionPaletteController();
 
   const selectionRangeRef = useRef<{ from: number; to: number } | null>(null);
@@ -147,6 +154,26 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ editor }) => {
     },
     [editor, runWithSelection],
   );
+
+  const ensureParagraphNodeId = useCallback(() => {
+    if (!editor) return null;
+    const { $from } = editor.state.selection;
+    for (let depth = $from.depth; depth > 0; depth -= 1) {
+      const node = $from.node(depth);
+      if (node.type.name !== 'paragraph') continue;
+      const existingNodeId = node.attrs.nodeId;
+      if (existingNodeId) return existingNodeId;
+      const nextNodeId = generateParagraphNodeId();
+      const nodePos = $from.before(depth);
+      const tr = editor.state.tr.setNodeMarkup(nodePos, undefined, {
+        ...node.attrs,
+        nodeId: nextNodeId,
+      });
+      editor.view.dispatch(tr);
+      return nextNodeId;
+    }
+    return null;
+  }, [editor]);
 
   const handleCopySelection = useCallback(() => {
     runWithSelection(() => {
@@ -226,6 +253,14 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ editor }) => {
     },
   ], [handleCopySelection, handleDeleteSelection, handleFormat, handlePasteSelection]);
 
+  const handleMarkAssertion = useCallback(() => {
+    if (!blockId || !onMarkAssertion) return;
+    const nodeId = ensureParagraphNodeId();
+    if (!nodeId) return;
+    onMarkAssertion(blockId, { nodeId });
+    controller.hideContextActionPalette();
+  }, [blockId, controller, ensureParagraphNodeId, onMarkAssertion]);
+
   const textPaletteContextActions = useMemo<ContextActionItem[]>(() => [
     {
       id: 'text-ctx-clear',
@@ -233,7 +268,13 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ editor }) => {
       icon: <Eraser size={16} />,
       onClick: () => handleFormat('clearFormatting'),
     },
-  ], [handleFormat]);
+    {
+      id: 'text-ctx-mark-assertion',
+      label: 'Mark as Assertion',
+      icon: <Flag size={16} />,
+      onClick: handleMarkAssertion,
+    },
+  ], [handleFormat, handleMarkAssertion]);
 
   const textPaletteOverflowActions = useMemo<ContextActionItem[]>(() => {
     const fontActions: ContextActionItem[] = [

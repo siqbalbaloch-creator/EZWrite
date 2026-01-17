@@ -33,6 +33,11 @@ interface QuantumSelectionPaletteProps {
   onRecordUndo?: () => void;
   onRegisterAggregateHandler?: (handler: ((fn: AggregateFn) => boolean) | null) => void;
   onRequestCreateDerivedTable?: (request: DerivedTableRequest) => void;
+  sourceMeta?: {
+    sourceId: string;
+    schemaVersionId: string;
+    label?: string;
+  } | null;
 }
 
 const computeSelectionBounds = (selectedCells: Set<string>, activeCell: string | null) => {
@@ -137,6 +142,7 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
   onRecordUndo,
   onRegisterAggregateHandler,
   onRequestCreateDerivedTable,
+  sourceMeta,
 }) => {
   const { showContextActionPalette, hideContextActionPalette, activeSource } =
     useContextActionPaletteController();
@@ -246,8 +252,15 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
     return start === end ? start : `${start}:${end}`;
   }, [selectionBounds]);
 
+  const canCreateDerivedTable =
+    Boolean(onRequestCreateDerivedTable) &&
+    Boolean(resolvedTableId) &&
+    Boolean(selectionRange) &&
+    selectionMatrix.length > 0 &&
+    Boolean(sourceMeta?.sourceId);
+
   const handleCreateDerivedTable = useCallback(() => {
-    if (!resolvedTableId || !selectionRange) return;
+    if (!canCreateDerivedTable) return;
     onRequestCreateDerivedTable?.({
       blockId: sheetId,
       tableId: resolvedTableId,
@@ -256,6 +269,7 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
       values: selectionMatrix,
     });
   }, [
+    canCreateDerivedTable,
     onRequestCreateDerivedTable,
     resolvedTableId,
     selectionColumnNames,
@@ -263,12 +277,6 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
     selectionRange,
     sheetId,
   ]);
-
-  const canCreateDerivedTable =
-    Boolean(onRequestCreateDerivedTable) &&
-    Boolean(resolvedTableId) &&
-    Boolean(selectionRange) &&
-    selectionMatrix.length > 0;
 
   const applyStyleToSelection = useCallback(
     (style: Record<string, unknown>, recordUndo = true) => {
@@ -767,15 +775,23 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
   ]);
 
   const contextPaletteContextActions = useMemo<ContextActionItem[]>(() => {
-    if (!canCreateDerivedTable) return baseContextActions;
+    const label = sourceMeta?.sourceId
+      ? 'Create Derived Table'
+      : 'Derived tables require a registered source';
     const derivedTableAction: ContextActionItem = {
       id: 'sheet-ctx-create-derived-table',
-      label: 'Create Derived Table',
+      label,
       icon: <Table size={16} />,
-      onClick: handleCreateDerivedTable,
-    };
+    onClick: handleCreateDerivedTable,
+    disabled: !canCreateDerivedTable,
+  };
     return [derivedTableAction, ...baseContextActions];
-  }, [baseContextActions, canCreateDerivedTable, handleCreateDerivedTable]);
+  }, [
+    baseContextActions,
+    canCreateDerivedTable,
+    handleCreateDerivedTable,
+    sourceMeta,
+  ]);
 
   const contextPaletteOverflowActions = useMemo<ContextActionItem[]>(() => {
     const hasSelection = selectionCellIds.length > 0;

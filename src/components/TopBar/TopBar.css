@@ -30,6 +30,48 @@
 }
 
 /* ====================================
+   AUDIENCE VARIANT SELECTOR
+   ==================================== */
+.topbar-variant-selector {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.app.dark .topbar-variant-selector {
+  background: #0f172a;
+  border-color: #334155;
+  color: #94a3b8;
+}
+
+.topbar-variant-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: inherit;
+}
+
+.topbar-variant-select {
+  border: none;
+  background: transparent;
+  color: #1f2937;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+}
+
+.app.dark .topbar-variant-select {
+  color: #e2e8f0;
+}
+
+/* ====================================
    BUTTONS
    ==================================== */
 .topbar-btn {
@@ -61,6 +103,11 @@
 }
 
 .topbar-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.topbar-btn[data-blocked="true"] {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -125,6 +172,15 @@
 
 .app.dark .topbar-dropdown-item:hover {
   background: #334155;
+}
+
+.topbar-dropdown-item[data-blocked="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.topbar-dropdown-item[data-blocked="true"]:hover {
+  background: transparent;
 }
 
 /* ====================================

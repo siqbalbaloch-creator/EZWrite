@@ -2,30 +2,53 @@
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
+}
+
+.canvas-editor-shell[data-variant-mode="executive"] .canvas-section-list {
+  gap: 14px;
+}
+
+.canvas-editor-shell[data-variant-mode="board"] .canvas-section-list {
+  gap: 18px;
 }
 
 .canvas-section {
   width: 100%;
   /* Keep section spacing quiet so the canvas reads like a continuous document. */
-  padding: 18px 0;
-  border-bottom: none;
+  padding: 20px 0 24px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.canvas-editor-shell[data-variant-mode="executive"] .canvas-section {
+  padding: 12px 0 16px;
+}
+
+.canvas-editor-shell[data-variant-mode="board"] .canvas-section {
+  padding: 16px 0 20px;
 }
 
 .canvas-section-title-input {
   width: 100%;
-  font-size: 1rem;
+  font-size: 1.05rem;
   font-weight: 600;
+  line-height: 1.35;
   border: none;
   background: transparent;
-  color: #1f2937;
+  color: #0f172a;
   padding: 0;
   outline: none;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.008em;
+}
+
+.canvas-editor-shell[data-variant-mode="executive"] .canvas-section-title-input {
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 .canvas-section-title-input:focus {
-  border-bottom: 1px solid #cbd5f5;
+  border-bottom: 1px solid #e2e8f0;
 }
 
 .canvas-section-block-list {
@@ -33,17 +56,41 @@
   display: flex;
   flex-direction: column;
   /* Single, consistent rhythm between blocks. */
+  gap: 20px;
+  margin-top: 16px;
+}
+
+.canvas-executive-supporting {
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  margin: 0;
+  padding: 0;
+}
+
+.canvas-executive-supporting-block {
+  height: 0;
+  overflow: hidden;
+}
+
+.canvas-editor-shell[data-variant-mode="executive"] .canvas-section-block-list {
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.canvas-editor-shell[data-variant-mode="board"] .canvas-section-block-list {
   gap: 16px;
-  margin-top: 18px;
+  margin-top: 12px;
 }
 
 .canvas-section-block-placeholder {
   padding: 16px;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  background-color: #f9fafb;
-  color: #4b5563;
-  font-size: 0.95rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background-color: #f8fafc;
+  color: #475569;
+  font-size: 0.92rem;
 }
 
 .canvas-block-action-rail {
@@ -157,14 +204,22 @@
 .canvas-block-content {
   min-height: 60px;
   min-width: 0;
-  padding: 14px 16px;
+  padding: 12px 12px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   position: relative;
   background: transparent;
-  border-radius: 6px;
-  transition: background 150ms ease;
+  border-radius: 8px;
+  transition: background 180ms ease, box-shadow 180ms ease;
+}
+
+.canvas-editor-shell[data-variant-mode="executive"] .canvas-block-content {
+  padding: 8px 10px;
+}
+
+.canvas-editor-shell[data-variant-mode="board"] .canvas-block-content {
+  padding: 10px 12px;
 }
 
 .canvas-section-add-blocks {
@@ -217,11 +272,35 @@
   width: 100%;
   background: transparent;
   min-height: 520px;
-  padding: 16px 0;
+  padding: 12px 0;
   margin-bottom: 4px;
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+
+.canvas-spreadsheet-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 4px 8px 10px;
+}
+
+.canvas-spreadsheet-action {
+  border: 1px solid rgba(15, 23, 42, 0.15);
+  background: rgba(255, 255, 255, 0.9);
+  color: #1e293b;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease;
+}
+
+.canvas-spreadsheet-action:hover {
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.25);
 }
 
 .embedded-spreadsheet-surface {
@@ -237,16 +316,21 @@
 .qs-block-shell {
   width: 100%;
   display: block;
-  transition: opacity 150ms ease;
+  transition: opacity 180ms ease, filter 180ms ease;
 }
 
 .qs-block-shell.is-unfocused {
   /* Quiet de-emphasis keeps a document feel without "card" framing. */
-  opacity: 0.9;
+  opacity: 0.92;
 }
 
 .qs-block-shell.is-focused {
   opacity: 1;
+}
+
+.qs-block-shell.traceability-highlight .canvas-block-content {
+  background: rgba(59, 130, 246, 0.06);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.28);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -265,7 +349,12 @@
 
 /* Hover stays discoverable; focus relies on surrounding quietness instead. */
 .canvas-block:hover .canvas-block-content {
-  background: rgba(148, 163, 184, 0.04);
+  background: rgba(15, 23, 42, 0.02);
+}
+
+.qs-block-shell.is-focused .canvas-block-content {
+  background: rgba(15, 23, 42, 0.035);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.08);
 }
 
 .canvas-block-placeholder {

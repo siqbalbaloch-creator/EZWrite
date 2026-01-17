@@ -19,13 +19,29 @@ const TONE_STYLES: Record<PresentationTone, ToneStyle> = {
   sales: { scale: 1.05, lineSpacing: 1.3, bulletSpacing: 8, bulletIndent: 22 },
 };
 
+// Default presentation system: calm neutrals, generous margins, clear hierarchy.
+const FONT_FAMILY = 'Calibri';
+const TITLE_FONT_SIZE = 30;
+const BODY_FONT_SIZE = 18;
+const APPENDIX_BODY_FONT_SIZE = 17;
+const INSIGHT_FONT_SIZE = 24;
+const APPENDIX_LABEL_SIZE = 10;
+const CHART_PLACEHOLDER_SIZE = 12;
+// Typography tuning: restrained line heights and subtle paragraph spacing.
+const TITLE_LINE_SPACING = 1.05;
+const BODY_LINE_SPACING = 1.22;
+const BODY_PARA_SPACING = 3;
+const INSIGHT_LINE_SPACING = 1.18;
+
 const COLORS = {
   background: 'FFFFFF',
-  text: '111827',
-  muted: '6B7280',
-  border: 'E5E7EB',
+  text: '0F172A',
+  muted: '64748B',
+  border: 'E2E8F0',
+  grid: 'E2E8F0',
 };
-const CHART_COLORS = ['1F2937', '4B5563', '6B7280', '9CA3AF'];
+// Muted chart palette for professional, low-noise visuals.
+const CHART_COLORS = ['334155', '475569', '64748B', '94A3B8'];
 const PPTX_CHART_TYPE =
   (PptxGenJS as unknown as { ChartType?: Record<string, string> }).ChartType ??
   (PptxGenJS as unknown as { default?: { ChartType?: Record<string, string> } })
@@ -40,20 +56,23 @@ const SLIDE_LAYOUT = 'LAYOUT_WIDE';
 const SLIDE_WIDTH = 13.33;
 const SLIDE_HEIGHT = 7.5;
 
-const TOP_MARGIN = 0.5;
-const BOTTOM_MARGIN = 1.0;
-const TITLE_BOX = { x: 0.7, y: TOP_MARGIN, w: 11.9, h: 0.8 };
-const TITLE_BODY_PADDING = 0.3;
+// Generous margins and a consistent text column keep slides calm and readable.
+const TOP_MARGIN = 0.6;
+const BOTTOM_MARGIN = 0.8;
+const CONTENT_MARGIN_X = 0.85;
+const CONTENT_WIDTH = SLIDE_WIDTH - CONTENT_MARGIN_X * 2;
+const TITLE_BOX = { x: CONTENT_MARGIN_X, y: TOP_MARGIN, w: CONTENT_WIDTH, h: 0.85 };
+const TITLE_BODY_PADDING = 0.35;
 const BODY_START_Y = TITLE_BOX.y + TITLE_BOX.h + TITLE_BODY_PADDING;
 const BODY_MAX_HEIGHT = SLIDE_HEIGHT - BOTTOM_MARGIN - BODY_START_Y;
 const BODY_BOX = {
-  x: 0.9,
+  x: CONTENT_MARGIN_X,
   y: BODY_START_Y,
-  w: 11.6,
+  w: CONTENT_WIDTH,
   h: BODY_MAX_HEIGHT,
 };
-const TITLE_SLIDE_BOX = { x: 1.0, y: 2.4, w: 11.3, h: 1.2 };
-const CHART_BOX = { x: 0.9, y: 1.6, w: 11.6, h: 4.3 };
+const TITLE_SLIDE_BOX = { x: CONTENT_MARGIN_X, y: 2.4, w: CONTENT_WIDTH, h: 1.2 };
+const CHART_BOX = { x: CONTENT_MARGIN_X, y: BODY_START_Y, w: CONTENT_WIDTH, h: BODY_MAX_HEIGHT };
 const SHAPE_RECT =
   (PptxGenJS as unknown as { ShapeType?: { rect?: string } }).ShapeType?.rect ??
   (PptxGenJS as unknown as { default?: { ShapeType?: { rect?: string } } })
@@ -68,7 +87,6 @@ const normalizeLineBreaks = (text: string) => text.replace(/\r\n?/g, '\n');
 const hasVisibleText = (text: string) => text.replace(/\s/g, '').length > 0;
 const DEV_PPTX_LAYOUT_DEBUG = false;
 const POINTS_PER_INCH = 72;
-const BODY_FONT_SIZE = 18;
 const CHAR_WIDTH_FACTOR = 0.52;
 
 const extractAppendixSource = (summary: string) => {
@@ -109,7 +127,7 @@ const buildBodyText = (blocks: PresentationExportContentBlock[]) => {
         break;
       }
       case 'chart':
-        parts.push('Chart placeholder');
+        // Chart rendering is handled on chart slides; avoid inline placeholders in body text.
         break;
       default:
         break;
@@ -133,12 +151,14 @@ const addSlideTitle = (
     y: options?.y ?? TITLE_BOX.y,
     w: TITLE_BOX.w,
     h: options?.h ?? TITLE_BOX.h,
-    fontSize: scaled(30, tone),
-    fontFace: 'Calibri',
+    fontSize: scaled(TITLE_FONT_SIZE, tone),
+    fontFace: FONT_FAMILY,
     color: COLORS.text,
     bold: options?.bold ?? true,
     align: options?.align ?? 'left',
     valign: 'middle',
+    // Slightly tighter leading gives titles more authority without growing size.
+    lineSpacingMultiple: TITLE_LINE_SPACING,
   });
 };
 
@@ -148,8 +168,8 @@ const addAppendixLabel = (slide: PptxGenJS.Slide, tone: ToneStyle) => {
     y: 0.3,
     w: 1.6,
     h: 0.3,
-    fontSize: scaled(10, tone),
-    fontFace: 'Calibri',
+    fontSize: scaled(APPENDIX_LABEL_SIZE, tone),
+    fontFace: FONT_FAMILY,
     color: COLORS.muted,
     align: 'right',
     valign: 'middle',
@@ -160,20 +180,43 @@ const addBodyContent = (
   slide: PptxGenJS.Slide,
   text: string,
   tone: ToneStyle,
+  options?: { fontSize?: number; lineSpacing?: number; paraSpacing?: number },
 ) => {
   if (!hasVisibleText(text)) return;
-  slide.addText(text, {
+  const normalized = normalizeLineBreaks(text);
+  const bulletLines = normalized
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const isCondensedBulletList =
+    bulletLines.length > 0 && bulletLines.every((line) => /^-\s+/.test(line));
+  const sharedOptions = {
     x: BODY_BOX.x,
     y: BODY_START_Y,
     w: BODY_BOX.w,
     h: BODY_MAX_HEIGHT,
-    fontSize: scaled(BODY_FONT_SIZE, tone),
-    fontFace: 'Calibri',
+    fontSize: scaled(options?.fontSize ?? BODY_FONT_SIZE, tone),
+    fontFace: FONT_FAMILY,
     color: COLORS.text,
-    valign: 'top',
-    lineSpacingMultiple: tone.lineSpacing,
-    paraSpaceAfter: 0,
-  });
+    valign: 'top' as const,
+    // Tuned for readability on dense slides.
+    lineSpacingMultiple: options?.lineSpacing ?? BODY_LINE_SPACING,
+    paraSpaceAfter: options?.paraSpacing ?? BODY_PARA_SPACING,
+  };
+
+  if (isCondensedBulletList) {
+    const bulletRuns = bulletLines
+      .map((line) => line.replace(/^-+\s+/, '').trim())
+      .filter(Boolean)
+      .map((line) => ({
+        text: line,
+        options: { bullet: true, breakLine: true },
+      }));
+    slide.addText(bulletRuns as any, sharedOptions);
+    return;
+  }
+
+  slide.addText(normalized, sharedOptions);
 };
 
 const addInsightBody = (
@@ -187,13 +230,14 @@ const addInsightBody = (
     y: BODY_BOX.y,
     w: BODY_BOX.w,
     h: BODY_BOX.h,
-    fontSize: scaled(24, tone),
-    fontFace: 'Calibri',
+    fontSize: scaled(INSIGHT_FONT_SIZE, tone),
+    fontFace: FONT_FAMILY,
     color: COLORS.text,
     bold: true,
     align: 'center',
     valign: 'middle',
-    lineSpacingMultiple: tone.lineSpacing,
+    // Insight stays slightly more compact to feel intentional, not loud.
+    lineSpacingMultiple: INSIGHT_LINE_SPACING,
   });
 };
 
@@ -214,8 +258,8 @@ const addChartPlaceholder = (
     y: CHART_BOX.y + CHART_BOX.h / 2 - 0.3,
     w: CHART_BOX.w,
     h: 0.6,
-    fontSize: scaled(14, tone),
-    fontFace: 'Calibri',
+    fontSize: scaled(CHART_PLACEHOLDER_SIZE, tone),
+    fontFace: FONT_FAMILY,
     color: COLORS.muted,
     align: 'center',
     valign: 'middle',
@@ -257,12 +301,28 @@ const addChartContent = (
   ];
 
   try {
+    // Chart styling stays understated: thin axes, light grid, muted colors.
     slide.addChart(CHART_TYPE_MAP[chartType] ?? CHART_TYPE_MAP.bar, data, {
       x: CHART_BOX.x,
       y: CHART_BOX.y,
       w: CHART_BOX.w,
       h: CHART_BOX.h,
       chartColors: CHART_COLORS,
+      showLegend: false,
+      catAxisLabelColor: COLORS.muted,
+      valAxisLabelColor: COLORS.muted,
+      catAxisLabelFontFace: FONT_FAMILY,
+      valAxisLabelFontFace: FONT_FAMILY,
+      catAxisLabelFontSize: scaled(11, tone),
+      valAxisLabelFontSize: scaled(11, tone),
+      catAxisLineColor: COLORS.border,
+      valAxisLineColor: COLORS.border,
+      catAxisLineSize: 1,
+      valAxisLineSize: 1,
+      catAxisLineStyle: 'solid',
+      valAxisLineStyle: 'solid',
+      catGridLine: { style: 'none' },
+      valGridLine: { color: COLORS.grid, size: 1, style: 'solid' },
     });
   } catch {
     addChartPlaceholder(slide, tone);
@@ -289,11 +349,16 @@ const estimateParagraphLines = (paragraph: string, charsPerLine: number) => {
   }, 0);
 };
 
-const splitBodyTextIntoChunks = (text: string, tone: ToneStyle) => {
+const splitBodyTextIntoChunks = (
+  text: string,
+  tone: ToneStyle,
+  options?: { fontSize?: number; lineSpacing?: number },
+) => {
   if (!hasVisibleText(text)) return [text];
-  const fontSize = scaled(BODY_FONT_SIZE, tone);
+  const fontSize = scaled(options?.fontSize ?? BODY_FONT_SIZE, tone);
   const charsPerLine = estimateCharsPerLine(fontSize);
-  const lineHeightInches = (fontSize * tone.lineSpacing) / POINTS_PER_INCH;
+  const lineHeightInches =
+    (fontSize * (options?.lineSpacing ?? BODY_LINE_SPACING)) / POINTS_PER_INCH;
   const paragraphs = text.split(/\n\n/);
   const chunks: string[] = [];
   let current: string[] = [];
@@ -351,7 +416,11 @@ const renderPaginatedBodySlides = (
 ) => {
   const bodyText = buildBodyText(exportSlide.contentBlocks);
   // Paginate only within the fixed body area using deterministic line estimates.
-  const chunks = splitBodyTextIntoChunks(bodyText, tone);
+  const fontSize = options.isAppendix ? APPENDIX_BODY_FONT_SIZE : BODY_FONT_SIZE;
+  const chunks = splitBodyTextIntoChunks(bodyText, tone, {
+    fontSize,
+    lineSpacing: BODY_LINE_SPACING,
+  });
   if (DEV_PPTX_LAYOUT_DEBUG) {
     const counts = chunks.map((chunk) => chunk.length).join(', ');
     console.log(
@@ -367,7 +436,11 @@ const renderPaginatedBodySlides = (
     const title =
       index === 0 ? exportSlide.title : buildContinuedTitle(exportSlide.title);
     addSlideTitle(slide, title, tone);
-    addBodyContent(slide, chunk, tone);
+    addBodyContent(slide, chunk, tone, {
+      fontSize,
+      lineSpacing: BODY_LINE_SPACING,
+      paraSpacing: BODY_PARA_SPACING,
+    });
     if (index === 0) {
       applyNotes(slide, exportSlide.notes);
     }
@@ -390,12 +463,13 @@ const renderSlide = (
           w: TITLE_SLIDE_BOX.w,
           h: TITLE_SLIDE_BOX.h,
           fontSize: scaled(40, tone),
-          fontFace: 'Calibri',
+          fontFace: FONT_FAMILY,
           color: COLORS.text,
           bold: true,
           align: 'center',
           valign: 'middle',
-          lineSpacingMultiple: tone.lineSpacing,
+          // Tighter title leading keeps the hero slide decisive.
+          lineSpacingMultiple: TITLE_LINE_SPACING,
         });
       }
       applyNotes(slide, exportSlide.notes);
@@ -437,8 +511,8 @@ export const buildPresentationPptx = (
   pptx.author = 'EZWrite';
   pptx.title = exportModel.presentationId;
   pptx.theme = {
-    headFontFace: 'Calibri',
-    bodyFontFace: 'Calibri',
+    headFontFace: FONT_FAMILY,
+    bodyFontFace: FONT_FAMILY,
     lang: 'en-US',
   };
 

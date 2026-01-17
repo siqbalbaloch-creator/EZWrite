@@ -138,7 +138,9 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
     ) => {
       const { className: extraClassName, ...restButtonProps } = options.buttonProps ?? {};
       const { onMouseDown: userMouseDown, ...restButtonPropsWithoutMouse } = restButtonProps;
-      const tooltipProps = action.label ? { 'data-tooltip': action.label } : {};
+      const tooltipText = action.label ?? undefined;
+      const tooltipForButton = action.disabled ? undefined : tooltipText;
+      const wrapperTooltip = action.disabled ? tooltipText : undefined;
 
       const handleMouseDown = (event: React.MouseEvent<HTMLButtonElement>) => {
         userMouseDown?.(event);
@@ -147,11 +149,13 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
       };
 
       return (
-        <span
-          className={`cap-btn-wrapper${options.wrapperClassName ? ` ${options.wrapperClassName}` : ''}`}
-          ref={options.wrapperRef}
-          key={action.id}
-        >
+      <span
+        className={`cap-btn-wrapper${options.wrapperClassName ? ` ${options.wrapperClassName}` : ''}`}
+        ref={options.wrapperRef}
+        key={action.id}
+        data-tooltip={wrapperTooltip}
+        title={wrapperTooltip ?? undefined}
+      >
           <button
             type="button"
             className={`cap-btn${extraClassName ? ` ${extraClassName}` : ''}`}
@@ -161,7 +165,7 @@ export const ContextActionPalette = forwardRef<HTMLDivElement, ContextActionPale
             disabled={action.disabled}
             {...restButtonPropsWithoutMouse}
             ref={options.buttonRef}
-            {...tooltipProps}
+            {...(tooltipForButton ? { 'data-tooltip': tooltipForButton } : {})}
           >
             {action.icon}
           </button>

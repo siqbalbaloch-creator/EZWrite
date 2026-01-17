@@ -1,4 +1,5 @@
 import type { TextActionHandler } from '../ai/previewTypes';
+import type { Assertion } from '../truth/assertions';
 import type { TextContext } from './textContext';
 
 export const DEFAULT_DERIVED_TABLE_INTENT =
@@ -19,6 +20,7 @@ export interface SpreadsheetViewBlock extends BaseBlock {
 export interface TextBlock extends BaseBlock {
   type: 'text';
   content: string;
+  assertions?: Assertion[];
 }
 
 export interface ChartBlock extends BaseBlock {
@@ -30,13 +32,78 @@ export interface ChartBlock extends BaseBlock {
   chartType?: 'bar' | 'line' | 'pie';
 }
 
+export type DerivedTableSourceType = 'spreadsheet' | 'source';
+
+export interface DerivedTableSource {
+  sourceId?: string;
+  blockId?: string;
+  schemaVersionId?: string;
+  label: string;
+  type: DerivedTableSourceType;
+}
+
+export type DerivedFilterOperator =
+  | 'equals'
+  | 'not_equals'
+  | 'contains'
+  | 'not_contains'
+  | 'gt'
+  | 'gte'
+  | 'lt'
+  | 'lte'
+  | 'is_empty'
+  | 'is_not_empty';
+
+export interface DerivedFilter {
+  column: string;
+  operator: DerivedFilterOperator;
+  value?: string;
+}
+
+export type DerivedAggregationOp = 'sum' | 'avg' | 'min' | 'max' | 'count';
+
+export interface DerivedAggregation {
+  column: string;
+  op: DerivedAggregationOp;
+  alias?: string;
+}
+
+export interface DerivedSort {
+  column: string;
+  direction: 'asc' | 'desc';
+}
+
+export interface DerivedTableLogic {
+  selectedColumns: string[];
+  filters: DerivedFilter[];
+  groupBy: string[];
+  aggregations: DerivedAggregation[];
+  renames: Record<string, string>;
+  sortBy: DerivedSort[];
+}
+
+export interface DerivedTableSchemaColumn {
+  name: string;
+  type: string;
+  unit?: string;
+  sourceColumn?: string;
+}
+
 export interface DerivedTableBlock extends BaseBlock {
   type: 'derived_table';
-  sourceTableId: string;
-  sourceBlockId: string;
-  sourceRange: string;
+  title: string;
+  sources: DerivedTableSource[];
+  logic: DerivedTableLogic;
+  schema: DerivedTableSchemaColumn[];
+  sourceTableId?: string;
+  sourceBlockId?: string;
+  sourceRange?: string;
   originalIntent: string;
   lastRegeneratedIntent: string;
+  sourceId?: string;
+  schemaVersionId?: string;
+  sourceSchemaFingerprintAtCreation?: string | null;
+  sourceHeaderFingerprintAtCreation?: string | null;
   generatedAt: string;
   isChartable: boolean;
   chartReason?: string;
@@ -55,13 +122,25 @@ export interface DerivedTableBlock extends BaseBlock {
   }>;
   hasData: boolean;
   isStale?: boolean;
+  staleReason?: string;
+  statusMessage?: string;
 }
 
 export interface InsightBlock extends BaseBlock {
   type: 'insight';
   sourceBlockId: string;
   sourceType?: 'derived_table' | 'chart' | null;
+  manualTitle?: string;
+  manualParagraphs?: string[];
+  traceabilityHandle?: TraceabilityHandle;
 }
+
+export type TraceabilityHandle = {
+  sourceBlockIds: string[];
+  metricName: string;
+  aggregation: string;
+  timeWindow: string;
+};
 
 export interface CanvasSection {
   id: string;
@@ -87,6 +166,17 @@ export type BlockRendererOptions = {
   onChartUpdate?: (
     blockId: string,
     updates: Partial<ChartBlock> | ((block: ChartBlock) => ChartBlock),
+  ) => void;
+  onSpreadsheetInsertSource?: (sourceId: string) => void;
+  onDerivedTableTitleChange?: (blockId: string, title: string) => void;
+  onDerivedTableSourceNavigate?: (
+    blockId: string,
+    sourceBlockId: string,
+  ) => boolean;
+  onDerivedTableComputeFingerprint?: (blockId: string | null) => string | null;
+  onTextMarkAssertion?: (
+    blockId: string,
+    payload: { nodeId: string },
   ) => void;
 };
 

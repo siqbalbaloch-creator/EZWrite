@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import { enableImageWrapper, enableImageResize } from '../utils/imageWrapper';
 import { useEditorStore } from '../stores/editorStore';
-import { editorExtensions } from '../utils/editorExtensions';
+import { editorExtensions, assertionDecorationPluginKey } from '../utils/editorExtensions';
 import '../components/Editor/EditorComponent.css';
 import '../utils/resizableStyles.css';
 import { TextContext } from '../canvas/textContext';
@@ -14,6 +14,7 @@ import {
   clearTextContent,
   registerTextContent,
 } from '../Services/presentationContentRegistry';
+import type { Assertion } from '../truth/assertions';
 
 interface EditorSurfaceProps {
   blockId?: string;
@@ -21,6 +22,11 @@ interface EditorSurfaceProps {
   onContentChange?: (html: string) => void;
   onTextContextChange?: (context: TextContext | null) => void;
   onTextActionRegister?: (blockId: string, handler: TextActionHandler | null) => void;
+  assertions?: Assertion[];
+  onMarkAssertion?: (
+    blockId: string,
+    payload: { nodeId: string },
+  ) => void;
 }
 
 export const EditorSurface: React.FC<EditorSurfaceProps> = ({
@@ -29,6 +35,8 @@ export const EditorSurface: React.FC<EditorSurfaceProps> = ({
   onContentChange,
   onTextContextChange,
   onTextActionRegister,
+  assertions = [],
+  onMarkAssertion,
 }) => {
   const { getActiveDocument, updateDocument } = useEditorStore();
   const activeDoc = getActiveDocument();
@@ -85,6 +93,20 @@ export const EditorSurface: React.FC<EditorSurfaceProps> = ({
       clearTextContent(blockId);
     };
   }, [blockId, registerPlainText]);
+
+  useEffect(() => {
+    if (!editor) return;
+    const nodeIds = Array.from(
+      new Set(
+        assertions
+          .map((assertion) => assertion.anchor.nodeId)
+          .filter(Boolean),
+      ),
+    );
+    editor.view.dispatch(
+      editor.state.tr.setMeta(assertionDecorationPluginKey, { nodeIds }),
+    );
+  }, [assertions, editor]);
 
   const buildContext = useCallback((): TextContext => {
     const selection = editor.state.selection;
@@ -168,8 +190,14 @@ export const EditorSurface: React.FC<EditorSurfaceProps> = ({
 
   return (
     <div className="editor-page">
-      <CommandPalette editor={editor} blockId={blockId ?? null} />
-      <EditorContent editor={editor} />
+      <CommandPalette
+        editor={editor}
+        blockId={blockId ?? null}
+        onMarkAssertion={onMarkAssertion}
+      />
+      <div className="editor-content-wrapper">
+        <EditorContent editor={editor} />
+      </div>
     </div>
   );
 };

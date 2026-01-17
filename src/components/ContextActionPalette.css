@@ -40,6 +40,34 @@
   display: inline-flex;
 }
 
+.cap-btn-wrapper[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translate(-50%, 0);
+  background: #ffffff;
+  color: #0f172a;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms ease, transform 120ms ease;
+  transform-origin: center;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  z-index: 10001;
+}
+
+.cap-btn-wrapper[data-tooltip]:hover::after,
+.cap-btn-wrapper[data-tooltip]:focus-within::after {
+  opacity: 1;
+  transform: translate(-50%, -4px);
+}
+
 .cap-btn {
   width: 34px;
   height: 34px;
@@ -53,6 +81,12 @@
   transition: background 150ms ease;
   position: relative;
   overflow: visible;
+}
+
+.cap-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
 }
 
 .cap-btn[data-tooltip]::after {

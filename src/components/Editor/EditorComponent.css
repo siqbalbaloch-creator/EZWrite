@@ -526,6 +526,29 @@ body.ai-processing .table-of-contents {
   fill: #6b7280;
 }
 
+.editor-content-wrapper {
+  position: relative;
+}
+
+.paragraph-has-assertion::after {
+  content: 'UNBOUND';
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 12px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: #f3f4f6;
+  color: #374151;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+}
+
 /* ===== NEW: PROFESSIONAL TABLE STYLES ===== */
 
 /* Embedded Tables */

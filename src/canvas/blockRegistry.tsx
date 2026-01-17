@@ -41,6 +41,10 @@ const renderTextBlock: BlockRenderer = (block, options) => {
       }
       onTextContextChange={options?.onTextContextChange}
       onTextActionRegister={options?.onTextActionRegister}
+      assertions={textBlock.assertions ?? []}
+      onMarkAssertion={(payload) =>
+        options?.onTextMarkAssertion?.(textBlock.id, payload)
+      }
     />
   );
 };
@@ -81,14 +85,21 @@ const renderDerivedTableBlock = (block: BaseBlock, options?: BlockRendererOption
   const derived = block as DerivedTableBlock;
   return (
     <DerivedTableRegistryBridge block={derived}>
-      <DerivedTableBlockView
-        block={derived}
-        onRequestDelete={() => options?.onBlockRequestDelete?.(derived.id)}
-        onRequestRegenerate={(intent) =>
-          options?.onBlockRequestRegenerate?.(derived.id, intent)
-        }
-      />
-    </DerivedTableRegistryBridge>
+        <DerivedTableBlockView
+          block={derived}
+          onRequestDelete={() => options?.onBlockRequestDelete?.(derived.id)}
+          onRequestRegenerate={(intent) =>
+            options?.onBlockRequestRegenerate?.(derived.id, intent)
+          }
+          onRequestTitleChange={(title) =>
+            options?.onDerivedTableTitleChange?.(derived.id, title)
+          }
+          onNavigateToSource={(sourceBlockId) =>
+            options?.onDerivedTableSourceNavigate?.(derived.id, sourceBlockId)
+          }
+          computeFingerprintForBlock={options?.onDerivedTableComputeFingerprint}
+        />
+      </DerivedTableRegistryBridge>
   );
 };
 
@@ -118,12 +129,13 @@ const renderUnknownBlock = (block: BaseBlock) => (
 );
 
 export const blockRegistry: Record<BlockType, BlockRenderer> = {
-  spreadsheet: (block) => {
+  spreadsheet: (block, options) => {
     const spreadsheetBlock = block as SpreadsheetViewBlock;
     return (
       <SpreadsheetBlock
         tableId={spreadsheetBlock.tableId}
         embedId={spreadsheetBlock.id}
+        onInsertSource={options?.onSpreadsheetInsertSource}
       />
     );
   },

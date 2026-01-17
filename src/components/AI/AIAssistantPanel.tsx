@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Settings, Paperclip, ArrowUp } from 'lucide-react';
 import { useEditorStore } from '../../stores/editorStore';
 import { type Suggestion } from '../../commandPalette/suggestions/AISuggestionGenerator';
@@ -17,10 +17,12 @@ interface AIAssistantPanelProps {
     onPreview: () => void;
     onDismiss: () => void;
   };
+  hasDenseSlides?: boolean;
+  previewRevisionKey?: string;
+  hasPresentationIntent?: boolean;
 }
 
 const modePlaceholder = 'Tell the assistant what you are working on...';
-
 export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
   canvasSuggestions = [],
   preview = null,
@@ -28,10 +30,15 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
   onPreviewApply,
   onPreviewCancel,
   presentationSuggestion,
+  hasDenseSlides = false,
+  previewRevisionKey = '',
+  hasPresentationIntent = false,
 }) => {
   const { getActiveDocument } = useEditorStore();
   const activeDoc = getActiveDocument();
   const [prompt, setPrompt] = useState('');
+  const [dismissedDenseKey, setDismissedDenseKey] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const iconTint = useMemo(() => {
     const typeColor: Record<string, string> = {
       spreadsheet: '#10b981',
@@ -42,13 +49,46 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
   }, [activeDoc?.type]);
 
   const safeSuggestions = canvasSuggestions ?? [];
-  const panelClasses = prompt ? 'ai-panel ai-panel-has-input' : 'ai-panel';
+  const visibleSuggestions = useMemo(() => {
+    if (!preview?.suggestionId) return safeSuggestions;
+    return safeSuggestions.filter((suggestion) => suggestion.id !== preview.suggestionId);
+  }, [preview?.suggestionId, safeSuggestions]);
+  const handleSuggestionClick = (suggestion: Suggestion) => {
+    if (preview) {
+      onPreviewCancel?.();
+    }
+    onSuggestionSelect?.(suggestion);
+  };
+  const panelClasses = ['ai-panel', prompt ? 'ai-panel-has-input' : '']
+    .filter(Boolean)
+    .join(' ');
   const showPresentationSuggestion = presentationSuggestion?.isVisible ?? false;
   const presentationPreviewOpen = presentationSuggestion?.isPreviewOpen ?? false;
   const presentationPreviewLabel = 'Preview outline';
+  const showDenseSuggestion =
+    hasPresentationIntent &&
+    Boolean(hasDenseSlides) &&
+    Boolean(previewRevisionKey) &&
+    dismissedDenseKey !== previewRevisionKey;
+  const showReadinessCard = !hasPresentationIntent && showPresentationSuggestion;
+
+  useEffect(() => {
+    if (!previewRevisionKey) {
+      if (dismissedDenseKey !== null) {
+        setDismissedDenseKey(null);
+      }
+      return;
+    }
+    if (dismissedDenseKey && dismissedDenseKey !== previewRevisionKey) {
+      setDismissedDenseKey(null);
+    }
+  }, [dismissedDenseKey, previewRevisionKey]);
 
   return (
-    <div className={panelClasses}>
+    <div
+      ref={panelRef}
+      className={panelClasses}
+    >
       <header className="ai-panel-header">
         <div className="ai-panel-heading">
           <span className="ai-panel-glyph" aria-hidden="true" />
@@ -101,19 +141,45 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
                 className="ai-preview-button"
                 onClick={() => onPreviewCancel?.()}
               >
-                Cancel
+                Reject
               </button>
               <button
                 type="button"
                 className="ai-preview-button ai-preview-button--apply"
                 onClick={() => onPreviewApply?.()}
               >
-                Apply
+                Accept
               </button>
             </div>
           </section>
         )}
-        {showPresentationSuggestion && (
+        {showDenseSuggestion && (
+          <section className="ai-presentation-card">
+            <p className="ai-presentation-card-title">
+              This presentation contains text-heavy slides
+            </p>
+            <p className="ai-presentation-card-subtitle">
+              Some slides may be difficult to read in presentation format.
+            </p>
+            <div className="ai-presentation-card-actions">
+              <button
+                type="button"
+                className="ai-presentation-action ai-presentation-action--primary"
+                onClick={() => {}}
+              >
+                Preview bullet version
+              </button>
+              <button
+                type="button"
+                className="ai-presentation-action"
+                onClick={() => setDismissedDenseKey(previewRevisionKey)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </section>
+        )}
+        {showReadinessCard && (
           <section className="ai-presentation-card">
             <p className="ai-presentation-card-title">
               This document is ready to become a presentation.
@@ -145,17 +211,16 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
             <span>Suggestions</span>
             <span className="ai-section-pill">Read-only</span>
           </div>
-          {safeSuggestions.length === 0 ? (
+          {visibleSuggestions.length === 0 ? (
             <p className="ai-empty-state">Select content to see suggestions.</p>
           ) : (
             <div className="ai-suggestion-stack">
-              {safeSuggestions.map((suggestion) => (
+              {visibleSuggestions.map((suggestion) => (
                 <button
                   key={suggestion.id}
                   type="button"
                   className="ai-suggestion-button"
-                  disabled={Boolean(preview)}
-                  onClick={() => onSuggestionSelect?.(suggestion)}
+                  onClick={() => handleSuggestionClick(suggestion)}
                 >
                   <span className="ai-suggestion-chip-title">
                     {suggestion.label}

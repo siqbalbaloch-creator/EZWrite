@@ -566,6 +566,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({ documentId
     });
   };
 
+
   const handleDuplicateSheet = (sheetId: string) => {
     const source = sheets.find((sheet) => sheet.id === sheetId);
     if (!source) return;
@@ -995,28 +996,30 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({ documentId
     <div className="spreadsheet-editor">
       <div className="sheet-topbar">
         <div className="sheet-title">{uiActiveSheet?.name || `Sheet ${documentId}`}</div>
-        <div className="sheet-mode-toggle" role="tablist" aria-label="Sheet mode">
-          <button
-            type="button"
-            className={`sheet-mode-btn${mode === 'data' ? ' is-active' : ''}`}
-            onClick={() => setMode('data')}
-            role="tab"
-            aria-selected={mode === 'data'}
-          >
-            Data
-          </button>
-          <button
-            type="button"
-            className={`sheet-mode-btn${mode === 'insights' ? ' is-active' : ''}`}
-            onClick={() => {
-              captureGridState();
-              setMode('insights');
-            }}
-            role="tab"
-            aria-selected={mode === 'insights'}
-          >
-            Insights
-          </button>
+        <div className="sheet-topbar-actions">
+          <div className="sheet-mode-toggle" role="tablist" aria-label="Sheet mode">
+            <button
+              type="button"
+              className={`sheet-mode-btn${mode === 'data' ? ' is-active' : ''}`}
+              onClick={() => setMode('data')}
+              role="tab"
+              aria-selected={mode === 'data'}
+            >
+              Data
+            </button>
+            <button
+              type="button"
+              className={`sheet-mode-btn${mode === 'insights' ? ' is-active' : ''}`}
+              onClick={() => {
+                captureGridState();
+                setMode('insights');
+              }}
+              role="tab"
+              aria-selected={mode === 'insights'}
+            >
+              Insights
+            </button>
+          </div>
         </div>
       </div>
       <div className="sheet-views">

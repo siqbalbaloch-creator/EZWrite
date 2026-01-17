@@ -19,6 +19,27 @@
   background: #f8fafc;
 }
 
+.sheet-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sheet-action-btn {
+  border: 1px solid #cbd5f5;
+  background: #ffffff;
+  color: #1f2937;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.sheet-action-btn:hover {
+  background: #f1f5f9;
+}
+
 .sheet-title {
   font-size: 15px;
   font-weight: 600;
@@ -582,17 +603,17 @@
 .spreadsheet-corner-cell,
 .spreadsheet-column-header,
 .spreadsheet-row-header {
-  background: #f3f4f6;
-  border: 1px solid #d1d5db;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   font-size: 12px;
   font-weight: 600;
-  color: #374151;
+  color: #475569;
   user-select: none;
 }
 
 .spreadsheet-column-header:hover,
 .spreadsheet-row-header:hover {
-  background: #e5e7eb;
+  background: #f1f5f9;
 }
 
 .spreadsheet-column-header {
@@ -621,8 +642,8 @@
 .spreadsheet-grid-header {
   position: relative;
   z-index: 40;
-  background: #f9fafb;
-  box-shadow: 0 2px 4px rgba(15, 23, 42, 0.08);
+  background: #f8fafc;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
 }
 
 .column-rename-input {
@@ -658,7 +679,7 @@
   border-radius: 6px;
   font-size: 13px;
   letter-spacing: 1px;
-  color: #6b7280;
+  color: #94a3b8;
   opacity: 0;
   padding: 0 4px 2px;
   cursor: pointer;
@@ -675,7 +696,7 @@
 
 .column-menu-trigger:hover {
   background: rgba(15, 23, 42, 0.06);
-  color: #4b5563;
+  color: #64748b;
 }
 
 .column-menu-trigger:focus-visible {
@@ -794,7 +815,7 @@
 /* Cells */
 .spreadsheet-cell {
   background: #fff;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   font-size: 14px;
   color: #1f2937;
   cursor: cell;
@@ -805,11 +826,11 @@
 }
 
 .spreadsheet-cell:hover {
-  background: #f9fafb;
+  background: #f8fafc;
 }
 
 .spreadsheet-cell.is-selected {
-  background: #e7f1ff;
+  background: #eaf2ff;
   border-color: #2563eb;
 }
 
@@ -819,14 +840,13 @@
 
 .spreadsheet-cell.is-active {
   border: 2px solid #2563eb;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.15);
-  transform: scale(1.01);
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.12);
   z-index: 20;
 }
 
 .spreadsheet-cell.is-editing {
   background: #f8fafc;
-  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.15);
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.12);
 }
 
 .spreadsheet-cell.is-settling:not(.is-active) {
@@ -848,7 +868,7 @@
 }
 
 .spreadsheet-cell.is-merge-anchor .spreadsheet-merge-overlay {
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   box-sizing: border-box;
 }
 
@@ -868,13 +888,13 @@
 }
 
 .spreadsheet-cell.is-header-row:not(.is-editing):not(.is-selected):not(.is-active) {
-  background: #fef3c7;
+  background: #fdf6d6;
   font-weight: 600;
 }
 
 .spreadsheet-row-header.is-header-row {
-  background: #fde68a;
-  color: #92400e;
+  background: #fdf2d0;
+  color: #7c4a10;
 }
 
 @keyframes cell-settle {

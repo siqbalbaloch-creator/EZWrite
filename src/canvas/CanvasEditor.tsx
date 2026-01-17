@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { Document } from '../stores/editorStore';
 import { useDataStoreStore } from '../stores/dataStoreStore';
+import { useSourceRegistryStore } from '../stores/sourceRegistryStore';
 import {
   useSpreadsheetStore,
   parseCellId,
@@ -19,6 +20,10 @@ import { CanvasSectionRenderer } from './CanvasSectionRenderer';
 import { arrayMove } from '@dnd-kit/sortable';
 import { getCommandPaletteController } from '../commandPalette/controller';
 import { DEFAULT_DERIVED_TABLE_INTENT } from './blockTypes';
+import {
+  DEFAULT_AUDIENCE_VARIANT,
+  type AudienceVariant,
+} from './audienceVariants';
 import {
   applyDerivedTableIntentExecutionPlan,
   buildDerivedTableIntentExecutionPlan,
@@ -40,12 +45,21 @@ import type {
   CanvasState,
   ChartBlock,
   DerivedTableBlock,
+  DerivedTableLogic,
+  DerivedTableSchemaColumn,
+  DerivedTableSource,
   InsightBlock,
   SpreadsheetViewBlock,
   TextBlock,
 } from './blockTypes';
+import type { Assertion } from '../truth/assertions';
 import { TextContext } from './textContext';
 import { TextActionHandler, TextPreviewPayload } from '../ai/previewTypes';
+
+type DerivedVersionRecord = {
+  spreadsheetVersion?: number | null;
+  tableVersion?: number | null;
+};
 
 const computeSelectionBounds = (ids: string[]) => {
   if (ids.length === 0) return null;
@@ -258,64 +272,21 @@ interface CanvasEditorProps {
     actions?: { onApply: () => void; onCancel: () => void },
   ) => void;
   onPresentationMapChange?: (source: PresentationPreviewSource) => void;
+  audienceVariant?: AudienceVariant;
 }
 
 const createDefaultSections = (): CanvasSection[] => [
   {
-    id: 'canvas-section-overview',
-    title: 'Overview',
+    id: 'canvas-section-default',
+    title: 'Section 1',
     order: 1,
     blocks: [
       {
-        id: 'block-text-overview',
+        id: 'block-text-default',
         type: 'text',
-        content: 'Overview narrative: calm, intent-driven surface.',
-      },
-      {
-        id: 'block-chart-overview',
-        type: 'chart',
-        sourceTableId: '',
+        content: '',
       },
     ],
-  },
-  {
-    id: 'canvas-section-data',
-    title: 'Data',
-    order: 2,
-    blocks: [
-      {
-        id: 'block-derived-data',
-        type: 'derived_table',
-        sourceTableId: '',
-        sourceBlockId: 'unknown',
-        sourceRange: '',
-        originalIntent: DEFAULT_DERIVED_TABLE_INTENT,
-        lastRegeneratedIntent: DEFAULT_DERIVED_TABLE_INTENT,
-        generatedAt: new Date().toISOString(),
-        isChartable: false,
-        chartReason: 'No data available.',
-        resolvedData: {
-          columns: [],
-          rows: [],
-        },
-        columns: ['Column', 'Summary'],
-        rows: [],
-        hasData: false,
-        isStale: false,
-      },
-      {
-        id: 'block-insight-data',
-        type: 'insight',
-        sourceBlockId: '',
-        sourceType: null,
-      },
-    ],
-  },
-  {
-    id: 'canvas-section-insights',
-    title: 'Insights',
-    order: 3,
-    blocks: [],
   },
 ];
 
@@ -605,6 +576,9 @@ const createDerivedTableBlock = (options: {
   generatedAt?: string;
   hasData?: boolean;
   isStale?: boolean;
+  logic?: DerivedTableLogic;
+  schema?: DerivedTableSchemaColumn[];
+  sources?: DerivedTableSource[];
 }): DerivedTableBlock => {
   const normalizedIntent =
     options.intent?.trim() || DEFAULT_DERIVED_TABLE_INTENT;
@@ -641,10 +615,26 @@ const createDerivedTableBlock = (options: {
     isChartable: chartMeta.isChartable,
     chartReason: chartMeta.chartReason,
     chartSpec: chartMeta.chartSpec,
+    logic:
+      options.logic ?? {
+        selectedColumns: [],
+        filters: [],
+        groupBy: [],
+        aggregations: [],
+        renames: {},
+        sortBy: [],
+      },
     resolvedData: {
       columns: options.columnNames,
       rows: options.values,
     },
+    schema:
+      options.schema ??
+      options.columnNames.map((name) => ({
+        name,
+        type: 'text',
+      })),
+    sources: options.sources ?? [],
     columns: finalSummary.columns,
     rows: finalSummary.rows,
     summaryRowMeta: executionResult?.rowMeta,
@@ -668,6 +658,7 @@ type CanvasAction =
   | { type: 'MOVE_BLOCK'; sectionId: string; from: number; to: number }
   | { type: 'UPDATE_BLOCK'; sectionId: string; blockId: string; block: BaseBlock }
   | { type: 'MARK_DERIVED_TABLES_STALE_BY_ID'; blocks: { sectionId: string; blockId: string }[] }
+  | { type: 'ADD_BLOCK_ASSERTION'; sectionId: string; blockId: string; assertion: Assertion }
   | { type: 'UNDO' }
   | { type: 'REDO' };
 
@@ -756,6 +747,26 @@ const canvasReducer = (
             : section,
         ),
       });
+    case 'ADD_BLOCK_ASSERTION': {
+      return pushPresent(state, {
+        sections: state.present.sections.map((section) => {
+          if (section.id !== action.sectionId) return section;
+          return {
+            ...section,
+            blocks: section.blocks.map((block) => {
+              if (block.id !== action.blockId || block.type !== 'text') {
+                return block;
+              }
+              const textBlock = block as TextBlock;
+              return {
+                ...textBlock,
+                assertions: [...(textBlock.assertions ?? []), action.assertion],
+              };
+            }),
+          };
+        }),
+      });
+    }
     case 'MARK_DERIVED_TABLES_STALE_BY_ID': {
       const staleKeys = new Set(action.blocks.map((item) => `${item.sectionId}:${item.blockId}`));
       return pushPresent(state, {
@@ -821,18 +832,24 @@ const canvasReducer = (
 };
 
 export const CanvasEditor: React.FC<CanvasEditorProps> = ({
-  document,
+  document: canvasDocument,
   projectId,
   onSuggestionsChange = () => {},
   onRegisterPreviewHandler,
   onPreviewStateChange,
   onPresentationMapChange,
+  audienceVariant = DEFAULT_AUDIENCE_VARIANT,
 }) => {
-  void document;
+  void canvasDocument;
   void projectId;
 
   const hasDataStore = useDataStoreStore((s) => Boolean(s.dataStore));
   const createTableData = useDataStoreStore((s) => s.createTableData);
+  const updateCellValue = useDataStoreStore((s) => s.updateCellValue);
+  const updateColumnSchema = useDataStoreStore((s) => s.updateColumnSchema);
+  const subscribeToData = useDataStoreStore((s) => s.subscribeToData);
+  const getSource = useSourceRegistryStore((s) => s.getSource);
+  const variantMode = audienceVariant ?? DEFAULT_AUDIENCE_VARIANT;
 
   const [history, dispatch] = useReducer(
     canvasReducer,
@@ -863,10 +880,18 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   );
   const previewPayloadRef = useRef<TextPreviewPayload | null>(null);
   const textActionHandlers = useRef<Map<string, TextActionHandler>>(new Map());
-  const derivedStoreVersionsRef = useRef<Record<string, number | null>>({});
+  const derivedStoreVersionsRef = useRef<Record<string, DerivedVersionRecord>>({});
+  const derivedSourceSubscriptionsRef = useRef<
+    Map<string, { spreadsheet?: () => void; table?: () => void }>
+  >(new Map());
   const presentationMapRef = useRef<PresentationMap | null>(null);
   const textHydrationSignaturesRef = useRef<Record<string, string>>({});
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
+  const [activeSourceMeta, setActiveSourceMeta] = useState<{
+    sourceId: string;
+    schemaVersionId?: string;
+    label?: string;
+  } | null>(null);
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
   const [lastInteractionTs, setLastInteractionTs] = useState<number>(0);
   const lastInteractionRef = useRef<number>(0);
@@ -955,7 +980,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     if (DEV_EXPORT_DEBUG) {
       // Debug snapshot only; export stays deterministic and non-mutating.
       const exportModel = buildPresentationExportModel({
-        presentationId: document?.id ?? 'canvas',
+        presentationId: canvasDocument?.id ?? 'canvas',
         tone: 'executive',
         source,
       });
@@ -977,7 +1002,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         );
       });
     }
-  }, [canvasState, document?.id, onPresentationMapChange]);
+  }, [canvasState, canvasDocument?.id, onPresentationMapChange]);
 
   // Focus manager (runtime-only UI state):
   // - Interaction sets focus immediately; lastInteractionTs tracks precedence.
@@ -1077,37 +1102,25 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     [recordInteraction],
   );
 
-  useEffect(() => {
-    const staleBlocks: { sectionId: string; blockId: string }[] = [];
-    const nextVersions = { ...derivedStoreVersionsRef.current };
+  const derivedSources = useMemo(() => {
+    const entries: Array<{
+      derivedId: string;
+      sourceBlockId?: string | null;
+      sourceTableId?: string | null;
+    }> = [];
     canvasState.sections.forEach((section) => {
       section.blocks.forEach((block) => {
-        if (block.type !== 'derived_table') return;
-        const derived = block as DerivedTableBlock;
-        const store = derived.sourceBlockId
-          ? getSpreadsheetStoreByBlockId(derived.sourceBlockId)
-          : null;
-        const currentVersion = store?.getState().dataVersion ?? null;
-        if (currentVersion === null) return;
-        const previousVersion = nextVersions[derived.id];
-        nextVersions[derived.id] = currentVersion;
-        if (
-          previousVersion !== undefined &&
-          previousVersion !== currentVersion &&
-          !derived.isStale
-        ) {
-          staleBlocks.push({ sectionId: section.id, blockId: derived.id });
+        if (block.type === 'derived_table') {
+          entries.push({
+            derivedId: block.id,
+            sourceBlockId: block.sourceBlockId,
+            sourceTableId: block.sourceTableId,
+          });
         }
       });
     });
-    derivedStoreVersionsRef.current = nextVersions;
-    if (staleBlocks.length > 0) {
-      dispatch({
-        type: 'MARK_DERIVED_TABLES_STALE_BY_ID',
-        blocks: staleBlocks,
-      });
-    }
-  }, [canvasState.sections, dispatch]);
+    return entries;
+  }, [canvasState.sections]);
 
   const handleCanvasBackgroundPointerDown = useCallback(() => {
     clearActiveSpreadsheetSelection();
@@ -1368,6 +1381,125 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     [canvasState.sections, dispatch, findCanvasSectionForBlock],
   );
 
+  const handleMarkTextAssertion = useCallback(
+    (blockId: string, payload: { nodeId: string }) => {
+      const { nodeId } = payload;
+      if (!nodeId?.trim()) {
+        return;
+      }
+      const location = findCanvasSectionForBlock(blockId);
+      if (!location) return;
+      const assertion: Assertion = {
+        id: `assertion-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        blockId,
+        anchor: {
+          kind: 'paragraph',
+          nodeId,
+        },
+        grammarType: 'METRIC_VALUE',
+        status: 'UNBOUND',
+        createdAt: Date.now(),
+      };
+      dispatch({
+        type: 'ADD_BLOCK_ASSERTION',
+        sectionId: location.sectionId,
+        blockId,
+        assertion,
+      });
+    },
+    [dispatch, findCanvasSectionForBlock],
+  );
+
+  useEffect(() => {
+    const subscriptions = derivedSourceSubscriptionsRef.current;
+    const neededIds = new Set<string>();
+
+    derivedSources.forEach(({ derivedId, sourceBlockId, sourceTableId }) => {
+      neededIds.add(derivedId);
+      const record = subscriptions.get(derivedId) ?? {};
+
+      if (sourceBlockId && sourceBlockId !== 'unknown' && !record.spreadsheet) {
+        const store = getSpreadsheetStoreByBlockId(sourceBlockId);
+        if (store) {
+          const initialVersion = store.getState().dataVersion ?? null;
+          const unsubscribe = store.subscribe((state) => {
+            const currentVersion = state.dataVersion ?? null;
+            const previousVersion = derivedStoreVersionsRef.current[derivedId]?.spreadsheetVersion;
+            if (
+              previousVersion !== undefined &&
+              previousVersion !== null &&
+              currentVersion !== null &&
+              previousVersion !== currentVersion
+            ) {
+              const location = findCanvasSectionForBlock(derivedId);
+              if (location) {
+                dispatch({
+                  type: 'MARK_DERIVED_TABLES_STALE_BY_ID',
+                  blocks: [{ sectionId: location.sectionId, blockId: derivedId }],
+                });
+              }
+            }
+            derivedStoreVersionsRef.current[derivedId] = {
+              ...(derivedStoreVersionsRef.current[derivedId] ?? {}),
+              spreadsheetVersion: currentVersion,
+            };
+          });
+          record.spreadsheet = unsubscribe;
+          derivedStoreVersionsRef.current[derivedId] = {
+            ...(derivedStoreVersionsRef.current[derivedId] ?? {}),
+            spreadsheetVersion: initialVersion,
+          };
+        }
+      }
+
+      if (sourceTableId && !record.table) {
+        const unsubscribe = subscribeToData(sourceTableId, (entity) => {
+          const tableVersion = (entity as TableData | null)?.version ?? null;
+          const previousVersion = derivedStoreVersionsRef.current[derivedId]?.tableVersion;
+          if (
+            previousVersion !== undefined &&
+            previousVersion !== null &&
+            tableVersion !== null &&
+            previousVersion !== tableVersion
+          ) {
+            const location = findCanvasSectionForBlock(derivedId);
+            if (location) {
+              dispatch({
+                type: 'MARK_DERIVED_TABLES_STALE_BY_ID',
+                blocks: [{ sectionId: location.sectionId, blockId: derivedId }],
+              });
+            }
+          }
+          derivedStoreVersionsRef.current[derivedId] = {
+            ...(derivedStoreVersionsRef.current[derivedId] ?? {}),
+            tableVersion,
+          };
+        });
+        record.table = unsubscribe;
+      }
+
+      if (record.spreadsheet || record.table) {
+        subscriptions.set(derivedId, record);
+      }
+    });
+
+    Array.from(subscriptions.entries()).forEach(([derivedId, record]) => {
+      if (!neededIds.has(derivedId)) {
+        record.spreadsheet?.();
+        record.table?.();
+        subscriptions.delete(derivedId);
+        delete derivedStoreVersionsRef.current[derivedId];
+      }
+    });
+  }, [derivedSources, dispatch, findCanvasSectionForBlock, subscribeToData]);
+
+  useEffect(() => {
+    return () => {
+      derivedSourceSubscriptionsRef.current.forEach((unsubscribe) => unsubscribe());
+      derivedSourceSubscriptionsRef.current.clear();
+    };
+  }, []);
+
   const handleAddBlockRequest = (sectionId: string) => {
     setActiveAddMenuSectionId((prev) =>
       prev === sectionId ? null : sectionId,
@@ -1445,6 +1577,81 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     }
   };
 
+  const handleSpreadsheetInsertSource = useCallback(
+    (sectionId: string, blockId: string, sourceId: string) => {
+      if (!hasDataStore || !sourceId) return;
+      const source = getSource(sourceId);
+      if (!source) return;
+
+      const rowCount = Math.max(source.rows.length, 1);
+      const columnCount = Math.max(source.columns.length, 1);
+      const tableData = createTableData(
+        `${source.name || 'Source'} ${Date.now()}`,
+        rowCount,
+        columnCount,
+      );
+      const tableId = tableData.id;
+      const columns = tableData.columns ?? [];
+
+      columns.forEach((column, index) => {
+        const mapping = source.mapping[index];
+        const derivedName =
+          mapping?.mappedName?.trim() ||
+          mapping?.sourceName?.trim() ||
+          source.columns[index]?.trim() ||
+          `Column ${index + 1}`;
+        updateColumnSchema(tableId, column.id, { name: derivedName });
+      });
+
+      const rows = tableData.rowData ?? [];
+      rows.forEach((row, rowIndex) => {
+        const sourceRow = source.rows[rowIndex] ?? [];
+        columns.forEach((column, columnIndex) => {
+          const value = sourceRow[columnIndex];
+          updateCellValue(tableId, row.id, column.id, value ?? '');
+        });
+      });
+
+      const newBlock: SpreadsheetViewBlock = {
+        id: generateBlockId(),
+        type: 'spreadsheet',
+        tableId,
+      };
+
+      const location = findCanvasSectionForBlock(blockId);
+      const targetSection =
+        (location &&
+          canvasState.sections.find((section) => section.id === location.sectionId)) ||
+        canvasState.sections.find((section) => section.id === sectionId) ||
+        canvasState.sections[0];
+      if (!targetSection) return;
+      const insertIndex = location ? location.index + 1 : targetSection.blocks.length;
+
+      dispatch({
+        type: 'INSERT_BLOCK',
+        sectionId: targetSection.id,
+        block: newBlock,
+        index: insertIndex,
+      });
+      setActiveSourceMeta({
+        sourceId: source.id,
+        schemaVersionId: source.schemaVersionId,
+        label: source.name,
+      });
+    },
+    [
+      hasDataStore,
+      createTableData,
+      updateColumnSchema,
+      updateCellValue,
+      generateBlockId,
+      canvasState.sections,
+      dispatch,
+      findCanvasSectionForBlock,
+      getSource,
+    ],
+  );
+
   const handleCreateDerivedTable = useCallback(
     (request: DerivedTableRequest) => {
       if (!request.tableId || !request.range) return;
@@ -1457,8 +1664,18 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const insertIndex = location ? location.index + 1 : targetSection.blocks.length;
       const intentToUse =
         request.intent?.trim() || DEFAULT_DERIVED_TABLE_INTENT;
+      const derivedBlockId = generateBlockId();
+      const derivedSources: DerivedTableSource[] = [
+        {
+          type: 'spreadsheet',
+          label: activeSourceMeta?.label ?? 'Source data',
+          blockId: request.blockId ?? undefined,
+          sourceId: activeSourceMeta?.sourceId,
+          schemaVersionId: activeSourceMeta?.schemaVersionId,
+        },
+      ];
       const derivedBlock = createDerivedTableBlock({
-        blockId: generateBlockId(),
+        blockId: derivedBlockId,
         tableId: request.tableId,
         sourceBlockId: request.blockId ?? 'unknown',
         range: request.range,
@@ -1467,6 +1684,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         intent: intentToUse,
         hasData: request.values.length > 0 && request.columnNames.length > 0,
         isStale: false,
+        sources: derivedSources,
       });
       dispatch({
         type: 'INSERT_BLOCK',
@@ -1474,12 +1692,22 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         block: derivedBlock,
         index: insertIndex,
       });
+      const sourceStore = getSpreadsheetStoreByBlockId(request.blockId);
+      const sourceVersion = sourceStore?.getState().dataVersion ?? null;
+      if (sourceVersion !== null) {
+        derivedStoreVersionsRef.current[derivedBlockId] = {
+          ...(derivedStoreVersionsRef.current[derivedBlockId] ?? {}),
+          spreadsheetVersion: sourceVersion,
+        };
+      }
     },
     [
+      activeSourceMeta,
       canvasState.sections,
       dispatch,
       findCanvasSectionForBlock,
       generateBlockId,
+      getSpreadsheetStoreByBlockId,
     ],
   );
 
@@ -1538,6 +1766,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         generatedAt: new Date().toISOString(),
         hasData,
         isStale: false,
+        sources: derived.sources,
       });
       dispatch({
         type: 'UPDATE_BLOCK',
@@ -1546,10 +1775,32 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         block: updatedBlock,
       });
       if (spreadsheetStore) {
-        derivedStoreVersionsRef.current[derived.id] = storeState?.dataVersion ?? null;
+        derivedStoreVersionsRef.current[derived.id] = {
+          ...(derivedStoreVersionsRef.current[derived.id] ?? {}),
+          spreadsheetVersion: storeState?.dataVersion ?? null,
+        };
       }
     },
     [canvasState.sections, dispatch, getTable],
+  );
+
+  const handleDerivedTableSourceNavigate = useCallback(
+    (_sectionId: string, _blockId: string, sourceBlockId?: string | null) => {
+      if (!sourceBlockId) return;
+      const globalDocument =
+        typeof window !== 'undefined' ? window.document : null;
+      if (!globalDocument) return;
+      const target =
+        globalDocument.querySelector<HTMLElement>(`.qs-block-shell[data-block-id="${sourceBlockId}"]`) ??
+        globalDocument.querySelector<HTMLElement>(`.canvas-block[data-block-id="${sourceBlockId}"]`);
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.focus({ preventScroll: true });
+      }
+      recordInteraction(sourceBlockId);
+      setFocusIfNeeded(sourceBlockId);
+    },
+    [recordInteraction, setFocusIfNeeded],
   );
 
   const handleInsightUpdate = useCallback(
@@ -1731,9 +1982,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   }, [activeContextOwner, selectionBounds, table, headerRowEnabled]);
 
   return (
-      <div
-        ref={canvasScrollRef}
-        className="canvas-editor-shell"
+    <div
+      ref={canvasScrollRef}
+      className="canvas-editor-shell"
+      data-variant-mode={variantMode}
         style={{
           width: '100%',
           minHeight: 0,
@@ -1787,6 +2039,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         onTextContextChange={handleTextContextChange}
         onTextActionRegister={handleTextActionRegister}
         onTextBlockContentChange={handleTextBlockContentChange}
+        onTextMarkAssertion={handleMarkTextAssertion}
         onBlockPointerDown={handleBlockPointerDown}
         onBlockFocus={handleBlockFocus}
         onBlockFocusIn={handleBlockFocusIn}
@@ -1794,7 +2047,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         onBlockRequestRegenerate={handleDerivedTableRegenerate}
         onInsightUpdate={handleInsightUpdate}
         onChartUpdate={handleChartUpdate}
+        onSpreadsheetInsertSource={handleSpreadsheetInsertSource}
         onCanvasPointerDown={handleCanvasBackgroundPointerDown}
+        onDerivedTableSourceNavigate={handleDerivedTableSourceNavigate}
+        variantMode={variantMode}
       />
 
       <button
@@ -1816,15 +2072,16 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       </button>
 
       {hasSpreadsheetContext && (
-        <QuantumSelectionPalette
-          key={`${activeSurfaceId}-${activeTableId}`}
-          sheetId={activeSurfaceId}
-          tableId={activeTableId}
-          suggestions={suggestions}
-          onRecordUndo={() => {}}
-          onRegisterAggregateHandler={registerAggregateHandler}
-          onRequestCreateDerivedTable={handleCreateDerivedTable}
-        />
+      <QuantumSelectionPalette
+        key={`${activeSurfaceId}-${activeTableId}`}
+        sheetId={activeSurfaceId}
+        tableId={activeTableId}
+        suggestions={suggestions}
+        onRecordUndo={() => {}}
+        onRegisterAggregateHandler={registerAggregateHandler}
+        onRequestCreateDerivedTable={handleCreateDerivedTable}
+        sourceMeta={activeSourceMeta}
+      />
       )}
     </div>
   );

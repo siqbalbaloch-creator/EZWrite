@@ -1,417 +1,301 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ContextActionItem } from '../components/ContextActionPalette';
-import { useContextActionPaletteController } from '../components/ContextActionPaletteController';
-import { RefreshCw, Copy, Trash2, Edit3 } from 'lucide-react';
-import { DEFAULT_DERIVED_TABLE_INTENT, type DerivedTableBlock } from './blockTypes';
+import React, { useMemo, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import type { DerivedTableBlock } from './blockTypes';
 
-const INTENT_PLACEHOLDER = 'Describe what this table should show...';
-const ROW_COUNT_LABEL = 'row count';
+const DERIVED_TOOLTIP = 'This table is derived from a source range.';
+const STALE_TOOLTIP =
+  'Source schema changed since this table was generated. Regenerate to update.';
+const REGENERATE_TOOLTIP = 'Regenerate from latest source data.';
 
-const normalizeIntentText = (value: string) => {
-  const trimmed = value.trim().toLowerCase().replace(/\s+/g, ' ');
-  return trimmed.replace(/[.?!,:;]+$/g, '');
-};
-
-const buildIntentSuggestions = (rows: string[][]): string[] => {
-  let hasAverage = false;
-  let hasMin = false;
-  let hasMax = false;
-  let hasSamples = false;
-  let hasRowCount = false;
-
-  rows.forEach((row) => {
-    const label = String(row[0] ?? '').trim().toLowerCase();
-    const summary = String(row[1] ?? '').trim();
-    if (label === ROW_COUNT_LABEL) {
-      hasRowCount = true;
-    }
-    if (/^samples:/i.test(summary)) {
-      hasSamples = true;
-    }
-    if (/\baverage\b/i.test(summary)) {
-      hasAverage = true;
-    }
-    if (/\bmin\b/i.test(summary)) {
-      hasMin = true;
-    }
-    if (/\bmax\b/i.test(summary)) {
-      hasMax = true;
-    }
-  });
-
-  const suggestions: string[] = [];
-  const hasAggregates = hasAverage || hasMin || hasMax;
-
-  if (hasAverage) {
-    suggestions.push('Show only averages');
+const formatDate = (value: string | undefined) => {
+  if (!value) return '—';
+  try {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+    return date.toLocaleString();
+  } catch {
+    return value;
   }
-  if (hasSamples) {
-    suggestions.push('Remove identifiers, keep metrics');
-  }
-  if (hasRowCount && hasAggregates) {
-    suggestions.push('Summarize trends only');
-  }
-  if (hasMin || hasMax) {
-    suggestions.push('Highlight highest and lowest values');
-  }
-
-  return suggestions;
 };
 
 interface DerivedTableBlockViewProps {
   block: DerivedTableBlock;
-  onRequestDelete?: () => void;
   onRequestRegenerate?: (intent?: string) => void;
+  onRequestTitleChange?: (title: string) => void;
+  onNavigateToSource?: (sourceBlockId: string) => boolean;
 }
 
 export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
   block,
-  onRequestDelete,
   onRequestRegenerate,
+  onRequestTitleChange,
+  onNavigateToSource,
 }) => {
-  const { showContextActionPalette, hideContextActionPalette } =
-    useContextActionPaletteController();
-  const blockRef = useRef<HTMLDivElement | null>(null);
-  const [isIntentEditorOpen, setIsIntentEditorOpen] = useState(false);
-  const [intentDraft, setIntentDraft] = useState(
-    block.lastRegeneratedIntent || block.originalIntent || DEFAULT_DERIVED_TABLE_INTENT,
-  );
-  const [isIntentInputFocused, setIsIntentInputFocused] = useState(false);
-  const [suppressSuggestions, setSuppressSuggestions] = useState(false);
-  const [isHovered, setIsHovered] = useState(false);
-  const [isRegenerating, setIsRegenerating] = useState(false);
-  const lastGeneratedAtRef = useRef(block.generatedAt);
-  const intentInputRef = useRef<HTMLTextAreaElement | null>(null);
-
-  useEffect(() => {
-    setIntentDraft(
-      block.lastRegeneratedIntent || block.originalIntent || DEFAULT_DERIVED_TABLE_INTENT,
-    );
-  }, [block.lastRegeneratedIntent, block.originalIntent]);
-
-  useEffect(() => {
-    if (isIntentEditorOpen) {
-      setSuppressSuggestions(false);
-      const input = intentInputRef.current;
-      if (input) {
-        input.focus();
-        input.select();
-      }
+  const normalizeSourceId = (candidate?: string | null) =>
+    candidate && candidate !== 'unknown' ? candidate : null;
+  const primarySourceId =
+    normalizeSourceId(block.sources?.[0]?.blockId) ??
+    normalizeSourceId(block.sources?.[0]?.sourceId) ??
+    normalizeSourceId(block.sourceBlockId);
+  const sourceLabel = block.sources?.[0]?.label ?? 'Source data';
+  const showStale = Boolean(block.isStale);
+  const [isWorkOpen, setIsWorkOpen] = useState(false);
+  const resolvedColumns = block.resolvedData?.columns ?? [];
+  const resolvedRows = block.resolvedData?.rows ?? [];
+  const operationDescriptions = useMemo(() => {
+    const entries: string[] = [];
+    const {
+      selectedColumns,
+      filters,
+      groupBy,
+      aggregations,
+      renames,
+      sortBy,
+    } = block.logic;
+    if (selectedColumns.length > 0) {
+      entries.push(`Columns: ${selectedColumns.join(', ')}`);
     }
-  }, [isIntentEditorOpen]);
-
-  useEffect(() => {
-    if (block.generatedAt !== lastGeneratedAtRef.current) {
-      lastGeneratedAtRef.current = block.generatedAt;
-      setIsRegenerating(false);
+    if (filters.length > 0) {
+      const filterText = filters
+        .map((filter) => {
+          const parts = [`${filter.column} ${filter.operator.replace('_', ' ')}`];
+          if (filter.value) {
+            parts.push(filter.value);
+          }
+          return parts.join(' ');
+        })
+        .join('; ');
+      entries.push(`Filters: ${filterText}`);
     }
-  }, [block.generatedAt]);
-
-  const handleCopyTable = useCallback(async () => {
-    const headers = block.columns.join('\t');
-    const rows = block.rows
-      .map((row) =>
-        row
-          .map((cell) => (typeof cell === 'string' ? cell : String(cell ?? '')))
-          .join('\t'),
-      )
-      .join('\n');
-    const payload = [headers, rows].filter(Boolean).join('\n');
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(payload);
-      } catch {
-        // ignore clipboard failures
-      }
+    if (groupBy.length > 0) {
+      entries.push(`Group by: ${groupBy.join(', ')}`);
     }
-  }, [block]);
+    if (aggregations.length > 0) {
+      const aggText = aggregations
+        .map(
+          (aggregation) =>
+            `${aggregation.op.toUpperCase()}(${aggregation.column})${
+              aggregation.alias ? ` as ${aggregation.alias}` : ''
+            }`,
+        )
+        .join(', ');
+      entries.push(`Aggregations: ${aggText}`);
+    }
+    if (Object.keys(renames).length > 0) {
+      const renameText = Object.entries(renames)
+        .map(([from, to]) => `${from} → ${to}`)
+        .join('; ');
+      entries.push(`Renames: ${renameText}`);
+    }
+    if (sortBy.length > 0) {
+      const sortText = sortBy
+        .map((sort) => `${sort.column} ${sort.direction}`)
+        .join(', ');
+      entries.push(`Sort: ${sortText}`);
+    }
+    if (entries.length === 0) {
+      entries.push('No explicit operations recorded');
+    }
+    return entries;
+  }, [block.logic]);
 
-  const currentIntent =
-    block.lastRegeneratedIntent || block.originalIntent || DEFAULT_DERIVED_TABLE_INTENT;
+  const handleRegenerateClick = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const intent = block.lastRegeneratedIntent || block.originalIntent || undefined;
+    onRequestRegenerate?.(intent);
+  };
 
-  const handleRegenerate = useCallback(() => {
-    setIsRegenerating(true);
-    onRequestRegenerate?.(currentIntent);
-  }, [currentIntent, onRequestRegenerate]);
+  const handleSourceClick = (sourceBlockId?: string | null) => {
+    if (!sourceBlockId || !onNavigateToSource) return;
+    onNavigateToSource(sourceBlockId);
+  };
 
-  const handleStartIntentEdit = useCallback(() => {
-    setIntentDraft(currentIntent);
-    setIsIntentEditorOpen(true);
-  }, [currentIntent]);
-
-  const handleSubmitIntent = useCallback(() => {
-    const trimmedIntent = intentDraft.trim();
-    if (!trimmedIntent) return;
-    setIsRegenerating(true);
-    onRequestRegenerate?.(trimmedIntent);
-    setIsIntentEditorOpen(false);
-  }, [intentDraft, onRequestRegenerate]);
-
-  const handleCancelIntentEdit = useCallback(() => {
-    setIntentDraft(currentIntent);
-    setIsIntentEditorOpen(false);
-  }, [currentIntent]);
-
-  const handleIntentFocus = useCallback(() => {
-    setIsIntentInputFocused(true);
-  }, []);
-
-  const handleIntentBlur = useCallback(() => {
-    setIsIntentInputFocused(false);
-  }, []);
-
-  const handleIntentKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      if (event.key === 'Enter' && !event.shiftKey) {
-        event.preventDefault();
-        handleSubmitIntent();
-        return;
+  const resolvedSources = (() => {
+    const entries: Array<{ label: string; blockId?: string | null }> = [];
+    const definedSources = block.sources ?? [];
+    definedSources.forEach((source) => {
+      const label = source.label || 'Source data';
+      const sourceBlockId = normalizeSourceId(source.blockId ?? source.sourceId ?? null);
+      if (sourceBlockId) {
+        entries.push({ label, blockId: sourceBlockId });
       }
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        handleCancelIntentEdit();
-        return;
-      }
-    },
-    [handleSubmitIntent, handleCancelIntentEdit],
-  );
-
-  const intentSuggestions = useMemo(() => {
-    const normalizedCurrent = normalizeIntentText(currentIntent);
-    return buildIntentSuggestions(block.rows).filter(
-      (suggestion) => normalizeIntentText(suggestion) !== normalizedCurrent,
-    );
-  }, [block.rows, currentIntent]);
-  const showIntentSuggestions =
-    isIntentEditorOpen &&
-    isIntentInputFocused &&
-    !suppressSuggestions &&
-    intentSuggestions.length > 0;
-
-  const handleSuggestionMouseDown = useCallback(
-    (event: React.MouseEvent<HTMLButtonElement>) => {
-      event.preventDefault();
-    },
-    [],
-  );
-
-  const handleSuggestionClick = useCallback((suggestion: string) => {
-    setIntentDraft(suggestion);
-    setSuppressSuggestions(true);
-    intentInputRef.current?.focus();
-  }, []);
-
-  const coreActions = useMemo<ContextActionItem[]>(
-    () => [
-      {
-        id: 'derived-core-regenerate',
-        label: 'Regenerate',
-        icon: <RefreshCw size={16} />,
-        onClick: () => {
-          hideContextActionPalette();
-          handleRegenerate();
-        },
-        disabled: !onRequestRegenerate,
-      },
-      {
-        id: 'derived-core-regenerate-new-intent',
-        label: 'Regenerate with new intent',
-        icon: <Edit3 size={16} />,
-        onClick: () => {
-          hideContextActionPalette();
-          handleStartIntentEdit();
-        },
-        disabled: !onRequestRegenerate,
-      },
-      {
-        id: 'derived-core-copy-table',
-        label: 'Copy table',
-        icon: <Copy size={16} />,
-        onClick: handleCopyTable,
-      },
-      {
-        id: 'derived-core-delete',
-        label: 'Delete block',
-        icon: <Trash2 size={16} />,
-        onClick: () => onRequestDelete?.(),
-        disabled: !onRequestDelete,
-      },
-    ],
-    [
-      handleCopyTable,
-      handleRegenerate,
-      handleStartIntentEdit,
-      hideContextActionPalette,
-      onRequestDelete,
-      onRequestRegenerate,
-    ],
-  );
-
-  const showPalette = useCallback(() => {
-    const node = blockRef.current;
-    if (!node || isRegenerating) return;
-    const rect = node.getBoundingClientRect();
-    showContextActionPalette({
-      source: 'spreadsheet',
-      rect: {
-        left: rect.left,
-        right: rect.right,
-        top: rect.top,
-        bottom: rect.bottom,
-      },
-      coreActions,
-      portalRoot: blockRef.current,
-      renderInBlock: true,
     });
-  }, [coreActions, isRegenerating, showContextActionPalette]);
-
-  useEffect(() => {
-    if (isRegenerating) {
-      hideContextActionPalette();
-      return;
+    if (!entries.length && primarySourceId) {
+      entries.push({ label: sourceLabel, blockId: primarySourceId });
     }
-    if (isHovered) {
-      showPalette();
-    }
-  }, [hideContextActionPalette, isHovered, isRegenerating, showPalette]);
-
-  const handlePointerEnter = useCallback(() => {
-    setIsHovered(true);
-    if (!isRegenerating) {
-      showPalette();
-    }
-  }, [isRegenerating, showPalette]);
-
-  const handlePointerLeave = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>) => {
-      const next = event.relatedTarget;
-      const nextNode =
-        typeof Node !== 'undefined' && next instanceof Node ? next : null;
-      if (nextNode && blockRef.current?.contains(nextNode)) return;
-      setIsHovered(false);
-      hideContextActionPalette();
-    },
-    [hideContextActionPalette],
-  );
-
-  const formattedGeneratedAt = useMemo(() => {
-    const date = new Date(block.generatedAt);
-    if (Number.isNaN(date.getTime())) return 'Unknown time';
-    return date.toLocaleString();
-  }, [block.generatedAt]);
+    return entries;
+  })();
 
   return (
-    <div
-      ref={blockRef}
-      className="derived-table-block"
-      onPointerEnter={handlePointerEnter}
-      onPointerLeave={handlePointerLeave}
-    >
-      <div className="derived-table-wrapper">
-        {block.hasData ? (
-          <table className="derived-table-block-table">
-            <thead>
-              <tr>
-                {block.columns.map((column) => (
-                  <th key={column}>{column}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {block.rows.map((row, rowIndex) => (
-                <tr key={`derived-row-${rowIndex}`}>
-                  {row.map((cell, cellIndex) => (
-                    <td key={`derived-cell-${rowIndex}-${cellIndex}`}>
-                      {typeof cell === 'string' ? cell : String(cell ?? '')}
-                    </td>
+    <div className="derived-table-block">
+      <div className="derived-table-header">
+        <div className="derived-table-title-row">
+          <input
+            className="derived-table-title"
+            value={block.title}
+            onChange={(event) => onRequestTitleChange?.(event.target.value)}
+          />
+          <div className="derived-table-badge-row">
+            <span className="derived-table-badge derived" title={DERIVED_TOOLTIP}>
+              DERIVED
+            </span>
+            {primarySourceId && (
+              <button
+                type="button"
+                className="derived-table-pill derived-table-source-pill"
+                onClick={() => handleSourceClick(primarySourceId)}
+              >
+                {sourceLabel}
+              </button>
+            )}
+            {showStale && (
+              <>
+                <span className="derived-table-badge stale" title={STALE_TOOLTIP}>
+                  STALE
+                </span>
+                <button
+                  type="button"
+                  className="derived-table-regenerate"
+                  onClick={handleRegenerateClick}
+                  title={REGENERATE_TOOLTIP}
+                >
+                  <RefreshCw size={16} />
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="derived-table-metadata">
+        Generated {formatDate(block.generatedAt)}
+      </div>
+
+      <div className="derived-table-content">
+        {block.rows.length > 0 && block.columns.length > 0 ? (
+          <div className="derived-table-grid">
+            <table>
+              <thead>
+                <tr>
+                  {block.columns.map((column) => (
+                    <th key={column}>{column}</th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {block.rows.map((row, rowIndex) => (
+                  <tr key={`${rowIndex}-${row.join('-')}`}>
+                    {row.map((cell, cellIndex) => (
+                      <td key={`${rowIndex}-${cellIndex}`}>{cell ?? '—'}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : (
-          <div className="derived-table-block-placeholder">
-            Derived data pending
+          <div className="derived-table-empty">Derived data pending</div>
+        )}
+      </div>
+
+      <div className="derived-table-work">
+        <button
+          type="button"
+          className="derived-table-work-toggle"
+          onClick={() => setIsWorkOpen((prev) => !prev)}
+        >
+          {isWorkOpen ? 'Hide my work' : 'Show my work'}
+        </button>
+        {isWorkOpen && (
+          <div className="derived-table-work-content">
+            <div>
+                <div className="derived-table-section-label">Sources</div>
+                <div className="derived-table-pill-row">
+                  {resolvedSources.map((source, index) => (
+                    <button
+                      type="button"
+                      key={`${source.label}-${index}`}
+                      className="derived-table-pill"
+                      onClick={() => handleSourceClick(source.blockId)}
+                    >
+                      {source.label}
+                    </button>
+                  ))}
+                </div>
+            </div>
+            <div>
+              <div className="derived-table-section-label">Operations</div>
+              <ul className="derived-table-operation-list">
+                {operationDescriptions.map((description) => (
+                  <li key={description}>{description}</li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <div className="derived-table-section-label">Resolved data</div>
+              {resolvedColumns.length > 0 ? (
+                <div className="derived-table-schema-wrapper">
+                  <table className="derived-table-schema">
+                    <thead>
+                      <tr>
+                        {resolvedColumns.map((column) => (
+                          <th key={column}>{column}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {resolvedRows.slice(0, 4).map((row, rowIndex) => (
+                        <tr key={`resolved-row-${rowIndex}`}>
+                          {resolvedColumns.map((_, columnIndex) => (
+                            <td key={`${columnIndex}-${rowIndex}`}>
+                              {row[columnIndex] ?? '—'}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                      {resolvedRows.length > 4 && (
+                        <tr>
+                          <td colSpan={resolvedColumns.length}>
+                            {`+${resolvedRows.length - 4} more row${
+                              resolvedRows.length - 4 === 1 ? '' : 's'
+                            }`}
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="derived-table-empty">No resolved data to show</div>
+              )}
+            </div>
+            <div>
+              <div className="derived-table-section-label">Schema</div>
+              <div className="derived-table-schema-wrapper">
+                <table className="derived-table-schema">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Type</th>
+                      <th>Unit</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {block.schema.map((column) => (
+                      <tr key={column.name}>
+                        <td>{column.name}</td>
+                        <td>{column.type}</td>
+                        <td>{column.unit ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         )}
       </div>
-      <div className="derived-table-block-meta">
-        <span>Intent: {currentIntent}</span>
-        <span className="derived-table-meta-original">
-          Original intent: {block.originalIntent}
-        </span>
-        <span>Derived from {block.sourceRange}</span>
-        <span>Generated {formattedGeneratedAt}</span>
-      </div>
-      {isIntentEditorOpen && (
-        <div className="derived-table-intent-editor">
-          <button
-            type="button"
-            className="derived-table-intent-cancel"
-            onClick={handleCancelIntentEdit}
-            title="Cancel editing"
-            aria-label="Cancel editing"
-          >
-            ✕
-          </button>
-          <textarea
-            ref={intentInputRef}
-            className="derived-table-intent-input"
-            value={intentDraft}
-            onChange={(event) => {
-              setIntentDraft(event.target.value);
-              setSuppressSuggestions(false);
-            }}
-            placeholder={INTENT_PLACEHOLDER}
-            rows={2}
-            onKeyDown={handleIntentKeyDown}
-            onFocus={handleIntentFocus}
-            onBlur={handleIntentBlur}
-          />
-          {showIntentSuggestions && (
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                gap: '6px',
-                marginTop: '8px',
-              }}
-            >
-              {intentSuggestions.map((suggestion) => (
-                <button
-                  key={suggestion}
-                  type="button"
-                  onMouseDown={handleSuggestionMouseDown}
-                  onClick={() => handleSuggestionClick(suggestion)}
-                  style={{
-                    border: '1px solid #d1d5db',
-                    background: '#f9fafb',
-                    color: '#4b5563',
-                    fontSize: '0.85rem',
-                    padding: '4px 8px',
-                    borderRadius: '999px',
-                    cursor: 'pointer',
-                  }}
-                >
-                  {suggestion}
-                </button>
-              ))}
-            </div>
-          )}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '10px',
-              marginTop: '8px',
-            }}
-          >
-            <span className="derived-table-intent-hint">
-              Enter to regenerate / Esc to cancel
-            </span>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

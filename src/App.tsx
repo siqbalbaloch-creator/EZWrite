@@ -19,17 +19,32 @@ import { TextPreviewPayload } from './ai/previewTypes';
 import { ContextActionPaletteController } from './components/ContextActionPaletteController';
 import { PresentationPreviewPanel } from './components/Presentation/PresentationPreviewPanel';
 import {
+  TraceabilitySurfaceController,
+  useTraceabilitySurfaceController,
+} from './components/Traceability/TraceabilitySurfaceController';
+import {
   buildPresentationMapKey,
+  buildPresentationPreviewRevisionKey,
   getPresentationPreviewEligibility,
   type PresentationPreviewSource,
   type PresentationTone,
 } from './Services/presentationPreviewState';
-import { buildPresentationExportModel } from './Services/presentationExportModel';
-import { buildPresentationPptxBuffer } from './Services/presentationPptxExporter';
-import { save as saveDialog } from '@tauri-apps/plugin-dialog';
-import { writeFile } from '@tauri-apps/plugin-fs';
+import {
+  DEFAULT_AUDIENCE_VARIANT,
+  type AudienceVariant,
+} from './canvas/audienceVariants';
 
 type AppView = 'welcome' | 'workspace';
+
+const VariantTraceabilityReset: React.FC<{ variant: AudienceVariant }> = ({ variant }) => {
+  const { closeTraceability } = useTraceabilitySurfaceController();
+
+  useEffect(() => {
+    closeTraceability();
+  }, [closeTraceability, variant]);
+
+  return null;
+};
 
 function App() {
   const { getActiveDocument } = useEditorStore();
@@ -53,6 +68,14 @@ function App() {
   const [presentationExportStatus, setPresentationExportStatus] = useState<
     { kind: 'success' | 'error'; message: string } | null
   >(null);
+  const [hasPresentationIntent, setHasPresentationIntent] = useState(false);
+  const [presentationPreviewKey, setPresentationPreviewKey] = useState(0);
+  const [presentationCondensedOverrides, setPresentationCondensedOverrides] = useState<
+    Record<string, string>
+  >({});
+  const [audienceVariant, setAudienceVariant] = useState<AudienceVariant>(
+    DEFAULT_AUDIENCE_VARIANT,
+  );
   const presentationExportStatusTimer = useRef<number | null>(null);
   const presentationMapKeyRef = useRef<string>('');
 
@@ -102,6 +125,9 @@ function App() {
     setPresentationTone('executive');
     setRemovedSlideIds(new Set());
     setPresentationExportStatus(null);
+    setHasPresentationIntent(false);
+    setPresentationPreviewKey(0);
+    setPresentationCondensedOverrides({});
     if (presentationExportStatusTimer.current) {
       window.clearTimeout(presentationExportStatusTimer.current);
       presentationExportStatusTimer.current = null;
@@ -109,6 +135,7 @@ function App() {
   }, []);
 
   const handlePresentationPreviewOpen = useCallback(() => {
+    setHasPresentationIntent(true);
     setPresentationPreviewOpen(true);
   }, []);
 
@@ -144,57 +171,63 @@ function App() {
     });
   }, []);
 
+  const handleApplyCondensation = useCallback((slideId: string, condensedText: string) => {
+    setPresentationCondensedOverrides((prev) => ({
+      ...prev,
+      [slideId]: condensedText,
+    }));
+  }, []);
+
+  const handleRejectCondensation = useCallback((slideId: string) => {
+    setPresentationCondensedOverrides((prev) => {
+      if (!prev[slideId]) return prev;
+      const next = { ...prev };
+      delete next[slideId];
+      return next;
+    });
+  }, []);
+
+  const buildCondensedContentResolver = useCallback(
+    (source: PresentationPreviewSource) => {
+      const overrideEntries = Object.entries(presentationCondensedOverrides);
+      if (overrideEntries.length === 0) return undefined;
+      const overrides = new Map<string, string>();
+      source.map.slides.forEach((slide) => {
+        const condensedText = presentationCondensedOverrides[slide.slideId];
+        if (!condensedText) return;
+        const blockIds = slide.sourceBlockIds ?? [];
+        blockIds.forEach((blockId, index) => {
+          overrides.set(blockId, index === 0 ? condensedText : '');
+        });
+      });
+      if (overrides.size === 0) return undefined;
+      const resolveOverride = (blockId: string) =>
+        overrides.has(blockId) ? overrides.get(blockId) ?? '' : null;
+      return {
+        resolveText: resolveOverride,
+        resolveInsight: resolveOverride,
+        resolveDerivedTableSummary: resolveOverride,
+      };
+    },
+    [presentationCondensedOverrides],
+  );
+
   const presentationEligibility = getPresentationPreviewEligibility(presentationSource);
+  const presentationPreviewRevisionKey = buildPresentationPreviewRevisionKey(
+    presentationSource,
+    presentationPreviewKey,
+  );
   const includedSlideCount = presentationSource
     ? presentationSource.map.slides.filter((slide) => !removedSlideIds.has(slide.slideId)).length
     : 0;
 
   const handlePresentationExport = useCallback(async () => {
-    if (!presentationSource) return;
-    if (includedSlideCount === 0) {
-      setExportStatus({
-        kind: 'error',
-        message: 'No slides selected for export.',
-      });
-      return;
-    }
-
-    try {
-      const exportModel = buildPresentationExportModel({
-        presentationId: activeDoc?.id ?? 'presentation',
-        tone: presentationTone,
-        source: presentationSource,
-        removedSlideIds,
-      });
-      const pptxBuffer = await buildPresentationPptxBuffer(exportModel);
-
-      const baseTitle = activeDoc?.title?.trim() || 'Presentation';
-      const defaultName = `${baseTitle}_Presentation.pptx`;
-      const path = await saveDialog({
-        filters: [{ name: 'PowerPoint', extensions: ['pptx'] }],
-        defaultPath: defaultName,
-      });
-
-      if (!path) return;
-      await writeFile(path, pptxBuffer);
-      setExportStatus({
-        kind: 'success',
-        message: 'PowerPoint export complete.',
-      });
-    } catch (error) {
-      console.error('Presentation export failed:', error);
-      setExportStatus({
-        kind: 'error',
-        message: 'Export failed. Please try again.',
-      });
-    }
+    setExportStatus({
+      kind: 'error',
+      message:
+        'Export and sharing are unavailable until Review & Lock and Integrity Clearance are implemented.',
+    });
   }, [
-    activeDoc?.id,
-    activeDoc?.title,
-    includedSlideCount,
-    presentationSource,
-    presentationTone,
-    removedSlideIds,
     setExportStatus,
   ]);
 
@@ -273,6 +306,7 @@ function App() {
             onRegisterPreviewHandler={handleRegisterPreviewHandler}
             onPreviewStateChange={handlePreviewStateChange}
             onPresentationMapChange={handlePresentationMapChange}
+            audienceVariant={audienceVariant}
           />
         );
 
@@ -305,31 +339,33 @@ function App() {
   }, [presentationSource, resetPresentationPreviewState]);
 
   useEffect(() => {
+    if (!hasPresentationIntent || !presentationSource) return;
+    setPresentationPreviewKey((prev) => prev + 1);
+  }, [hasPresentationIntent, presentationSource]);
+
+  useEffect(() => {
     if (!presentationEligibility.isEligible && presentationPreviewOpen) {
       resetPresentationPreviewState();
     }
   }, [presentationEligibility.isEligible, presentationPreviewOpen, resetPresentationPreviewState]);
 
   // Render Welcome Page or Workspace
-  if (currentView === 'welcome') {
-    return (
-      <ContextActionPaletteController>
-        <WelcomePage
-          onCreateProject={handleCreateProject}
-          onOpenProject={handleOpenProject}
-          onOpenRecentProject={handleOpenRecentProject}
-        />
-      </ContextActionPaletteController>
-    );
-  }
-
-  // Render Workspace (existing app)
-  return (
-    <ContextActionPaletteController>
+  const appContent =
+    currentView === 'welcome' ? (
+      <WelcomePage
+        onCreateProject={handleCreateProject}
+        onOpenProject={handleOpenProject}
+        onOpenRecentProject={handleOpenRecentProject}
+      />
+    ) : (
       <div className="h-screen flex flex-col bg-white overflow-hidden">
       
       {/* Top Bar */}
-      <TopBar />
+      <TopBar
+        audienceVariant={audienceVariant}
+        onAudienceVariantChange={setAudienceVariant}
+        showAudienceVariant={activeDoc?.type === 'canvas'}
+      />
 
       {/* MAIN LAYOUT: LEFT PANEL + CENTER */}
       <div className="flex-1 flex overflow-hidden">
@@ -353,6 +389,9 @@ function App() {
               onPreview: handlePresentationPreviewOpen,
               onDismiss: handlePresentationPreviewDismiss,
             }}
+            hasDenseSlides={false}
+            previewRevisionKey={presentationPreviewRevisionKey}
+            hasPresentationIntent={hasPresentationIntent}
           />
         )}
 
@@ -394,11 +433,22 @@ function App() {
             onExport={handlePresentationExport}
             exportDisabled={includedSlideCount === 0}
             exportStatus={presentationExportStatus}
+            condensedSlideOverrides={presentationCondensedOverrides}
+            onApplyCondensation={handleApplyCondensation}
+            onRejectCondensation={handleRejectCondensation}
           />
         )}
     </div>
-  </ContextActionPaletteController>
-);
+    );
+
+  return (
+    <TraceabilitySurfaceController>
+      <ContextActionPaletteController>
+        <VariantTraceabilityReset variant={audienceVariant} />
+        {appContent}
+      </ContextActionPaletteController>
+    </TraceabilitySurfaceController>
+  );
 }
 
 export default App;

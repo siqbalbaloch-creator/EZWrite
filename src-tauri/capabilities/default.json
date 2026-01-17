@@ -8,6 +8,23 @@
     "core:path:default",
     "shell:allow-open",
     "shell:allow-spawn",
+    {
+      "identifier": "opener:allow-open-path",
+      "allow": [
+        {
+          "path": "$DOCUMENT/**"
+        },
+        {
+          "path": "$DESKTOP/**"
+        },
+        {
+          "path": "$DOWNLOAD/**"
+        },
+        {
+          "path": "$HOME/**"
+        }
+      ]
+    },
     "dialog:allow-open",
     "dialog:allow-save",
     "dialog:allow-message",
@@ -32,6 +49,18 @@
           "program": "explorer.exe",
           "args": true
         }
+      },
+      {
+        "path": "$DOCUMENT/**"
+      },
+      {
+        "path": "$DESKTOP/**"
+      },
+      {
+        "path": "$DOWNLOAD/**"
+      },
+      {
+        "path": "$HOME/**"
       }
     ]
   }

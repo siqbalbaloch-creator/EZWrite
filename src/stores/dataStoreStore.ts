@@ -408,6 +408,17 @@ export const useDataStoreStore = create<DataStoreState>((set, get) => ({
     if (!store) throw new Error('DataStore not initialized');
     const newTable = createTable(name, rows, cols);
     newTable.datasetId = datasetId;
+    const columnSchemas: ColumnSchema[] = Array.from({ length: cols }, (_, index) =>
+      createColumnSchema(`Column ${index + 1}`),
+    );
+    const rowData = Array.from({ length: rows }, (_, index) => ({
+      id: `row_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 6)}`,
+      values: {},
+    }));
+    newTable.columns = columnSchemas;
+    newTable.rowData = rowData;
+    newTable.rows = rowData.length;
+    newTable.cols = columnSchemas.length;
     const nextStore: DataStore = {
       ...store,
       tables: { ...store.tables, [newTable.id]: newTable },

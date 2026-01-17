@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { 
   Save, 
   Printer, 
@@ -20,10 +20,12 @@ import { basename } from '@tauri-apps/api/path';
 import './TopBar.css';
 import mammoth from 'mammoth';
 import { marked } from 'marked';
+import {
+  AUDIENCE_VARIANTS,
+  type AudienceVariant,
+} from '../../canvas/audienceVariants';
 
 // ✅ Professional imports
-import { generatePdfFromHtml } from '../../utils/pdfExporter';
-import { generatePresentation } from '../../utils/presentationGenerator';
 import { smartPrint } from '../../utils/printHelper';
 // DOCX Preview imports (must be at top)
 import { renderAsync } from "docx-preview";
@@ -31,7 +33,17 @@ import "docx-preview/dist/style.css";
 
 
 
-export const TopBar: React.FC = () => {
+interface TopBarProps {
+  audienceVariant?: AudienceVariant;
+  onAudienceVariantChange?: (variant: AudienceVariant) => void;
+  showAudienceVariant?: boolean;
+}
+
+export const TopBar: React.FC<TopBarProps> = ({
+  audienceVariant,
+  onAudienceVariantChange,
+  showAudienceVariant = false,
+}) => {
   const { 
     getActiveDocument, 
     addDocument, 
@@ -44,9 +56,15 @@ export const TopBar: React.FC = () => {
   const [showSaveMenu, setShowSaveMenu] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
-  const [isGeneratingPresentation, setIsGeneratingPresentation] = useState(false);
-  const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const saveMenuRef = useRef<HTMLDivElement>(null);
+  const shouldShowVariant =
+    showAudienceVariant && audienceVariant && onAudienceVariantChange;
+  const distributionBlockedMessage =
+    'Export and sharing are unavailable until Review & Lock\n' +
+    'and Integrity Clearance are implemented.';
+  const notifyDistributionBlocked = useCallback(() => {
+    alert(distributionBlockedMessage);
+  }, [distributionBlockedMessage]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -222,103 +240,15 @@ if (ext === "docx") {
       alert('Error opening document: ' + (e as Error).message);
     }
   };
-
-  // ✅ PROFESSIONAL PDF with clear text
+  // PROFESSIONAL PDF with clear text
   const handleSaveAsPDF = async () => {
-    if (!activeDoc) {
-      alert('No document to save');
-      return;
-    }
-
-    setIsGeneratingPDF(true);
-
-    try {
-      console.log('📄 Generating PDF...');
-
-      const pdfBlob = await generatePdfFromHtml(activeDoc.content, {
-        title: activeDoc.title || 'Document',
-        author: 'EZWrite',
-        addPageNumbers: true,
-        fontSize: 11,
-        lineHeight: 1.6
-      });
-
-      console.log('✅ PDF generated');
-
-      const smartFilename = getSmartFilename();
-      const path = await saveDialog({
-        filters: [{ name: "PDF Document", extensions: ["pdf"] }],
-        defaultPath: `${smartFilename}.pdf`,
-      });
-
-      if (path) {
-        const pdfBuffer = await pdfBlob.arrayBuffer();
-        await writeFile(path, new Uint8Array(pdfBuffer));
-        alert('✅ PDF exported successfully!');
-      }
-
-    } catch (error) {
-      console.error('❌ PDF failed:', error);
-      alert('Failed to generate PDF: ' + (error as Error).message);
-    } finally {
-      setIsGeneratingPDF(false);
-    }
+    notifyDistributionBlocked();
   };
-
-  // ✅ PROFESSIONAL PRESENTATION with intelligent extraction
+  // PROFESSIONAL PRESENTATION with intelligent extraction
   const handleGeneratePresentation = async () => {
-    if (!activeDoc?.content) {
-      alert('No content to create presentation');
-      return;
-    }
-
-    setIsGeneratingPresentation(true);
-
-    try {
-      console.log('🎨 Generating professional presentation...');
-
-      const result = await generatePresentation(activeDoc.content, {
-        title: activeDoc.title || 'Presentation',
-        author: 'EZWrite',
-        includeImages: true,
-        includeTables: true
-      });
-
-      console.log(`✅ Created ${result.slideCount} slides`);
-      console.log(`🤖 Method: ${result.extractionMethod}`);
-      console.log(`🔧 AI: ${result.aiProvider}`);
-
-      const smartFilename = getSmartFilename();
-      const path = await saveDialog({
-        filters: [{ name: "PowerPoint", extensions: ["pptx"] }],
-        defaultPath: `${smartFilename}.pptx`,
-      });
-
-      if (path) {
-        await result.pptx.writeFile({ fileName: path });
-        
-        alert(
-          `✅ Presentation created!\n\n` +
-          `📊 Slides: ${result.slideCount}\n` +
-          `📝 Method: ${result.extractionMethod}\n` +
-          `🤖 AI: ${result.aiProvider}\n\n` +
-          `✨ Each heading = slide with content`
-        );
-      }
-
-    } catch (error) {
-      console.error('❌ Presentation failed:', error);
-      alert(
-        '❌ Failed to create presentation:\n\n' + 
-        (error as Error).message +
-        '\n\nTip: Add clear headings (H1, H2, H3) for best results'
-      );
-    } finally {
-      setIsGeneratingPresentation(false);
-    }
+    notifyDistributionBlocked();
   };
-
-  // ✅ SMART PRINT - Bypasses CSS loading issues
+  // SMART PRINT - Bypasses CSS loading issues
   const handlePrint = async () => {
     try {
       await smartPrint();
@@ -330,14 +260,7 @@ if (ext === "docx") {
   };
 
   const handleShare = () => {
-    alert(
-      '🔗 Share & Collaborate (Coming Soon!)\n\n' +
-      'Features:\n' +
-      '• Generate shareable links\n' +
-      '• Real-time collaboration\n' +
-      '• Permission management\n' +
-      '• Track changes'
-    );
+    notifyDistributionBlocked();
   };
 
   return (
@@ -371,7 +294,11 @@ if (ext === "docx") {
                   <FileText size={18} />
                   <span>Save as HTML</span>
                 </button>
-                <button onClick={handleSaveAsPDF} className="topbar-dropdown-item">
+                <button
+                  onClick={handleSaveAsPDF}
+                  className="topbar-dropdown-item"
+                  data-blocked="true"
+                >
                   <FileText size={18} />
                   <span>Save as PDF</span>
                 </button>
@@ -386,40 +313,59 @@ if (ext === "docx") {
         </div>
 
         <div className="topbar-right">
+          {shouldShowVariant && (
+            <div className="topbar-variant-selector">
+              <span className="topbar-variant-label">View</span>
+              <select
+                className="topbar-variant-select"
+                value={audienceVariant}
+                onChange={(event) =>
+                  onAudienceVariantChange(event.target.value as AudienceVariant)
+                }
+                aria-label="Audience view mode"
+              >
+                {AUDIENCE_VARIANTS.map((variant) => (
+                  <option key={variant.id} value={variant.id}>
+                    {variant.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <button onClick={handlePrint} className="topbar-btn" title="Print (Ctrl+P)">
             <Printer size={20} strokeWidth={1.8} />
           </button>
 
           <button 
             onClick={handleSaveAsPDF} 
-            disabled={isGeneratingPDF}
             className="topbar-btn topbar-btn-labeled" 
             title="Export to PDF"
+            data-blocked="true"
+            aria-disabled="true"
           >
-            {isGeneratingPDF ? (
-              <div className="spinner-small"></div>
-            ) : (
-              <>
-                <FileText size={18} />
-                <span className="btn-label">PDF</span>
-              </>
-            )}
+            <>
+              <FileText size={18} />
+              <span className="btn-label">PDF</span>
+            </>
           </button>
 
           <button 
             onClick={handleGeneratePresentation}
-            disabled={isGeneratingPresentation}
             className="topbar-btn topbar-btn-presentation" 
             title="Generate PowerPoint - Each heading becomes a slide"
+            data-blocked="true"
+            aria-disabled="true"
           >
-            {isGeneratingPresentation ? (
-              <div className="spinner-small"></div>
-            ) : (
-              <Presentation size={20} strokeWidth={1.8} />
-            )}
+            <Presentation size={20} strokeWidth={1.8} />
           </button>
 
-          <button onClick={handleShare} className="topbar-btn" title="Share">
+          <button
+            onClick={handleShare}
+            className="topbar-btn"
+            title="Share"
+            data-blocked="true"
+            aria-disabled="true"
+          >
             <Share2 size={20} strokeWidth={1.8} />
           </button>
         </div>
@@ -458,3 +404,8 @@ if (ext === "docx") {
     </>
   );
 };
+
+
+
+
+

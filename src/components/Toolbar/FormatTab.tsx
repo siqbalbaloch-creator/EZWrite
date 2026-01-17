@@ -26,7 +26,7 @@ import {
   FileText,
   Split,
 } from 'lucide-react';
-import { saveAsDocx, openDocxFile, exportAsPdf } from '../../utils/fileOperations';
+import { saveAsDocx, openDocxFile } from '../../utils/fileOperations';
 import { useEditorStore } from '../../stores/editorStore';
 
 interface FormatTabProps {
@@ -36,6 +36,9 @@ interface FormatTabProps {
 const FormatTab: React.FC<FormatTabProps> = ({ editor }) => {
   const { getActiveDocument, updateDocument } = useEditorStore();
   const activeDoc = getActiveDocument();
+  const distributionBlockedMessage =
+    'Export and sharing are unavailable until Review & Lock\n' +
+    'and Integrity Clearance are implemented.';
 
   if (!editor) {
     return null;
@@ -109,17 +112,7 @@ const FormatTab: React.FC<FormatTabProps> = ({ editor }) => {
   };
 
   const handleExportPdf = async () => {
-    if (!activeDoc) return;
-    
-    try {
-      await exportAsPdf({
-        id: activeDoc.id,
-        title: activeDoc.title,
-        content: editor.getHTML(),
-      });
-    } catch (error) {
-      alert('Error exporting PDF: ' + (error as Error).message);
-    }
+    alert(distributionBlockedMessage);
   };
 
   const setLink = () => {

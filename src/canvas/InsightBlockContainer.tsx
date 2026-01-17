@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { InsightBlock } from './blockTypes';
+import type { InsightBlock, TraceabilityHandle } from './blockTypes';
 import { InsightBlockView, type InsightDisplay } from './InsightBlock';
 import { generateInsight } from '../services/insightService';
 import {
@@ -38,7 +38,38 @@ type ResolvedSource =
       state: 'ready';
       signature: string;
       payload: NonNullable<ReturnType<typeof buildDerivedSummaryPayload>>;
-    };
+  };
+
+const normalizeHandleValue = (value: unknown) => String(value ?? '').trim();
+
+const normalizeHandle = (handle: TraceabilityHandle | null | undefined) => {
+  if (!handle) return null;
+  const sourceBlockIds = (handle.sourceBlockIds ?? [])
+    .map(normalizeHandleValue)
+    .filter(Boolean);
+  return {
+    sourceBlockIds,
+    metricName: normalizeHandleValue(handle.metricName),
+    aggregation: normalizeHandleValue(handle.aggregation),
+    timeWindow: normalizeHandleValue(handle.timeWindow),
+  };
+};
+
+const areHandlesEqual = (
+  left: ReturnType<typeof normalizeHandle>,
+  right: ReturnType<typeof normalizeHandle>,
+) => {
+  if (!left && !right) return true;
+  if (!left || !right) return false;
+  if (left.metricName !== right.metricName) return false;
+  if (left.aggregation !== right.aggregation) return false;
+  if (left.timeWindow !== right.timeWindow) return false;
+  if (left.sourceBlockIds.length !== right.sourceBlockIds.length) return false;
+  for (let i = 0; i < left.sourceBlockIds.length; i += 1) {
+    if (left.sourceBlockIds[i] !== right.sourceBlockIds[i]) return false;
+  }
+  return true;
+};
 
 const useDerivedTables = () => {
   const [, setVersion] = useState(0);
@@ -84,6 +115,7 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
   onRequestUpdate,
 }) => {
   const requestIdRef = useRef(0);
+  const lastGeneratedSignatureRef = useRef<string | null>(null);
   const latestStateRef = useRef<{
     status: 'idle' | 'loading' | 'ready' | 'error';
     title: string;
@@ -99,12 +131,27 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
   const { charts, getById: getChartById } = useCharts();
 
   const [insightState, setInsightState] = useState(latestStateRef.current);
+  const manualTitle = (block.manualTitle ?? '').trim();
+  const manualParagraphs = (block.manualParagraphs ?? [])
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean);
+  const hasManualOverride = Boolean(manualTitle && manualParagraphs.length > 0);
+  const hasInsightContent =
+    hasManualOverride ||
+    Boolean(insightState.title && insightState.paragraphs.length > 0);
 
   useEffect(() => {
     latestStateRef.current = insightState;
   }, [insightState]);
 
   useEffect(() => {
+    if (hasManualOverride) {
+      registerInsightContent(block.id, {
+        title: manualTitle,
+        paragraphs: manualParagraphs,
+      });
+      return;
+    }
     const hasContent = Boolean(
       insightState.title && insightState.paragraphs.length > 0,
     );
@@ -116,7 +163,14 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
       return;
     }
     clearInsightContent(block.id);
-  }, [block.id, insightState.paragraphs, insightState.title]);
+  }, [
+    block.id,
+    hasManualOverride,
+    insightState.paragraphs,
+    insightState.title,
+    manualParagraphs,
+    manualTitle,
+  ]);
 
   useEffect(
     () => () => {
@@ -183,6 +237,52 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
     }`;
     return { state: 'ready', signature, payload };
   }, [block.sourceBlockId, getById, getChartById, resolveSourceType]);
+
+  const buildTraceabilityHandle = useCallback((): TraceabilityHandle | null => {
+    if (!hasInsightContent) return null;
+    const sourceType = resolveSourceType();
+    if (!sourceType || !block.sourceBlockId) return null;
+    if (sourceType === 'derived_table') {
+      const table = getById(block.sourceBlockId);
+      if (!table) return null;
+      const metricName =
+        normalizeHandleValue(table.chartSpec?.metricKey) ||
+        normalizeHandleValue(table.resolvedData?.columns?.[1]) ||
+        normalizeHandleValue(table.resolvedData?.columns?.[0]);
+      const timeWindow = normalizeHandleValue(table.chartSpec?.categoryKey);
+      return {
+        sourceBlockIds: [block.sourceBlockId],
+        metricName,
+        aggregation: '',
+        timeWindow,
+      };
+    }
+    if (sourceType === 'chart') {
+      const chart = getChartById(block.sourceBlockId);
+      if (!chart) return null;
+      const derivedId = normalizeHandleValue(chart.derivedTableId);
+      const table = derivedId ? getById(derivedId) : null;
+      const metricName =
+        normalizeHandleValue(table?.chartSpec?.metricKey) ||
+        normalizeHandleValue(table?.resolvedData?.columns?.[1]) ||
+        normalizeHandleValue(table?.resolvedData?.columns?.[0]);
+      const timeWindow = normalizeHandleValue(table?.chartSpec?.categoryKey);
+      const sourceBlockIds = [block.sourceBlockId, derivedId].filter(Boolean);
+      return {
+        sourceBlockIds,
+        metricName,
+        aggregation: '',
+        timeWindow,
+      };
+    }
+    return null;
+  }, [
+    block.sourceBlockId,
+    getById,
+    getChartById,
+    hasInsightContent,
+    resolveSourceType,
+  ]);
 
   const triggerGeneration = useCallback(
     async (payload: NonNullable<ResolvedSource['payload']>) => {
@@ -280,14 +380,48 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
 
   const handleRegenerate = useCallback(() => {
     if (resolved.state !== 'ready' || !resolved.payload) return;
+    if (hasManualOverride) {
+      updateInsight({ manualTitle: undefined, manualParagraphs: undefined });
+    }
+    lastGeneratedSignatureRef.current = resolved.signature;
     void triggerGeneration(resolved.payload);
-  }, [resolved, triggerGeneration]);
+  }, [hasManualOverride, resolved, triggerGeneration, updateInsight]);
 
   useEffect(() => {
-    const next = resolveSource();
-    if (next.state !== 'ready') return;
-    void triggerGeneration(next.payload);
-  }, [resolved.signature]);
+    if (resolved.state === 'ready') return;
+    if (lastGeneratedSignatureRef.current) {
+      lastGeneratedSignatureRef.current = null;
+    }
+  }, [resolved.state]);
+
+  useEffect(() => {
+    const nextHandle = normalizeHandle(buildTraceabilityHandle());
+    const currentHandle = normalizeHandle(block.traceabilityHandle ?? null);
+    if (areHandlesEqual(currentHandle, nextHandle)) return;
+    updateInsight({ traceabilityHandle: nextHandle ?? undefined });
+  }, [block.traceabilityHandle, buildTraceabilityHandle, updateInsight]);
+
+  useEffect(() => {
+    if (resolved.state !== 'ready' || !resolved.payload) return;
+    if (hasManualOverride) return;
+    if (insightState.status === 'loading') return;
+    const hasGeneratedContent = Boolean(
+      insightState.title && insightState.paragraphs.length > 0,
+    );
+    if (hasGeneratedContent) return;
+    if (lastGeneratedSignatureRef.current === resolved.signature) return;
+    lastGeneratedSignatureRef.current = resolved.signature;
+    void triggerGeneration(resolved.payload);
+  }, [
+    hasManualOverride,
+    insightState.paragraphs.length,
+    insightState.status,
+    insightState.title,
+    resolved.payload,
+    resolved.signature,
+    resolved.state,
+    triggerGeneration,
+  ]);
 
   const derivedOptions = useMemo(
     () =>
@@ -324,10 +458,15 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
 
   const handleSourceChange = useCallback(
     (value: string) => {
+      const clearManual =
+        hasManualOverride
+          ? { manualTitle: undefined, manualParagraphs: undefined }
+          : {};
       if (!value) {
         updateInsight({
           sourceBlockId: '',
           sourceType: null,
+          ...clearManual,
         });
         return;
       }
@@ -338,24 +477,26 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
         updateInsight({
           sourceBlockId: '',
           sourceType: null,
+          ...clearManual,
         });
         return;
       }
       updateInsight({
         sourceBlockId: id,
         sourceType: nextSourceType,
+        ...clearManual,
       });
     },
-    [updateInsight],
+    [hasManualOverride, updateInsight],
   );
 
   const isRegenerating = insightState.status === 'loading';
   const canRegenerate = resolved.state === 'ready';
 
   const display: InsightDisplay = useMemo(() => {
-    const hasContent = Boolean(
-      insightState.title && insightState.paragraphs.length > 0,
-    );
+    const hasContent = hasManualOverride
+      ? true
+      : Boolean(insightState.title && insightState.paragraphs.length > 0);
     if (resolved.state === 'invalid' || resolved.state === 'missing') {
       return { mode: 'placeholder', message: resolved.message };
     }
@@ -368,6 +509,13 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
         message: GENERATING_MESSAGE,
         title: insightState.title,
         paragraphs: insightState.paragraphs,
+      };
+    }
+    if (hasManualOverride) {
+      return {
+        mode: 'content',
+        title: manualTitle,
+        paragraphs: manualParagraphs,
       };
     }
     if (hasContent) {
@@ -391,6 +539,7 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
 
   return (
     <InsightBlockView
+      traceabilityHandle={block.traceabilityHandle ?? null}
       selectedValue={selectedValue}
       derivedOptions={derivedOptions}
       chartOptions={chartOptions}

@@ -157,27 +157,50 @@ export const generateInsight = async (
   payload: InsightPayload,
 ): Promise<InsightResult> => {
   const prompt = buildPrompt(payload);
-  try {
-    const rawResponse = claudeService.isAvailable()
-      ? await claudeService.runPrompt(prompt)
-      : await openAIService.runPrompt(prompt);
-    const parsed = parseInsightResponse(rawResponse);
-    if (!parsed) {
-      return {
-        success: false,
-        message: 'Invalid insight response format',
-      };
+  let parsed: { title: string; paragraphs: string[] } | null = null;
+  const failures: string[] = [];
+
+  if (claudeService.isAvailable()) {
+    try {
+      const rawResponse = await claudeService.runPrompt(prompt);
+      parsed = parseInsightResponse(rawResponse);
+      if (!parsed) {
+        failures.push('Claude returned invalid insight response format');
+      }
+    } catch (error) {
+      failures.push(
+        error instanceof Error ? error.message : 'Claude insight request failed',
+      );
     }
-    return {
-      success: true,
-      title: parsed.title,
-      paragraphs: parsed.paragraphs,
-      message: 'Insight generated',
-    };
-  } catch (error) {
+  }
+
+  if (!parsed) {
+    try {
+      const rawResponse = await openAIService.runPrompt(prompt);
+      parsed = parseInsightResponse(rawResponse);
+      if (!parsed) {
+        failures.push('OpenAI returned invalid insight response format');
+      }
+    } catch (error) {
+      failures.push(
+        error instanceof Error ? error.message : 'OpenAI insight request failed',
+      );
+    }
+  }
+
+  if (!parsed) {
+    const message = failures.filter(Boolean).join(' | ') || 'Insight generation failed';
+    console.error('[Insight] Generation failed:', message);
     return {
       success: false,
-      message: error instanceof Error ? error.message : 'Insight generation failed',
+      message,
     };
   }
+
+  return {
+    success: true,
+    title: parsed.title,
+    paragraphs: parsed.paragraphs,
+    message: 'Insight generated',
+  };
 };

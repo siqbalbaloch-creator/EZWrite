@@ -1,0 +1,138 @@
+.traceability-surface {
+  position: fixed;
+  right: 24px;
+  top: 96px;
+  width: 360px;
+  max-height: calc(100vh - 140px);
+  overflow: auto;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 14px;
+  box-shadow: 0 24px 40px rgba(15, 23, 42, 0.12);
+  z-index: 60;
+}
+
+.traceability-surface-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.traceability-surface-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #111827;
+}
+
+.traceability-surface-close {
+  border: 1px solid #d1d5db;
+  background: transparent;
+  color: #374151;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.traceability-surface-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+}
+
+.traceability-section-title {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #6b7280;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 6px;
+}
+
+.traceability-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.traceability-statement {
+  font-size: 0.9rem;
+  color: #111827;
+  line-height: 1.4;
+}
+
+.traceability-meta {
+  font-size: 0.75rem;
+  color: #6b7280;
+}
+
+.traceability-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  font-size: 0.8rem;
+  color: #1f2937;
+}
+
+.traceability-label {
+  color: #6b7280;
+}
+
+.traceability-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8rem;
+  color: #1f2937;
+}
+
+.traceability-lineage-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 2px;
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  border-radius: 10px;
+  padding: 8px 10px;
+  cursor: pointer;
+  color: inherit;
+}
+
+.traceability-lineage-item:hover {
+  background: #f9fafb;
+}
+
+.traceability-lineage-title {
+  font-size: 0.85rem;
+  color: #111827;
+}
+
+.traceability-lineage-meta {
+  font-size: 0.72rem;
+  color: #6b7280;
+}
+
+.traceability-issue {
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: #f9fafb;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.traceability-issue-id {
+  font-size: 0.75rem;
+  color: #6b7280;
+}
+
+.traceability-empty {
+  font-size: 0.8rem;
+  color: #6b7280;
+}

@@ -171,10 +171,7 @@ export const buildDerivedSummaryPayload = (
 ): InsightPayload | null => {
   const summary = buildDerivedSummary(table);
   const metadata = extractSummaryMetadata(table);
-  const hasNumericAggregates =
-    metadata.numericColumns.length > 0 ||
-    Object.keys(metadata.aggregates).length > 0;
-  if (!hasNumericAggregates) return null;
+  if (!table.hasData) return null;
   if (!summary) return null;
   return {
     kind: 'derived_table',

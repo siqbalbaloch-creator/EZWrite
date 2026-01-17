@@ -10,6 +10,11 @@ import { TextStyle } from '@tiptap/extension-text-style'
 import Color from '@tiptap/extension-color'
 import Highlight from '@tiptap/extension-highlight'
 import FontFamily from '@tiptap/extension-font-family'
+import { ParagraphWithNodeId } from '../editor/paragraphNodeIds'
+import { Extension } from '@tiptap/core'
+import { Decoration, DecorationSet } from 'prosemirror-view'
+import { Node as ProseMirrorNode } from 'prosemirror-model'
+import { Plugin, PluginKey } from 'prosemirror-state'
 
 // ✅ MISSING IMPORTS (required by existing code)
 import Underline from '@tiptap/extension-underline'
@@ -19,6 +24,70 @@ import Placeholder from '@tiptap/extension-placeholder'
 import { CommandPaletteSelectionExtension } from './commandPaletteSelectionExtension'
 import { FontSize } from './fontSizeExtension'
 import { ChartNode } from '../extensions/ChartNode'
+
+export const assertionDecorationPluginKey = new PluginKey('assertion-decoration')
+
+const buildAssertionDecorations = (doc: ProseMirrorNode, nodeIds: string[]) => {
+  if (!nodeIds.length) return DecorationSet.empty
+  const decorations: Decoration[] = []
+  doc.descendants((node, pos) => {
+    if (node.type.name !== 'paragraph') return
+    const nodeId = node.attrs?.nodeId
+    if (!nodeId || !nodeIds.includes(nodeId)) return
+    const deco = Decoration.node(pos, pos + node.nodeSize, {
+      class: 'paragraph-has-assertion',
+      'data-assertion-status': 'UNBOUND',
+    })
+    decorations.push(deco)
+  })
+  return DecorationSet.create(doc, decorations)
+}
+
+interface AssertionDecorationState {
+  nodeIds: string[]
+  decorations: DecorationSet
+}
+
+const assertionDecorationPlugin = new Plugin<AssertionDecorationState>({
+  key: assertionDecorationPluginKey,
+  state: {
+    init() {
+      return {
+        nodeIds: [],
+        decorations: DecorationSet.empty,
+      }
+    },
+    apply(tr, value, _oldState, newState) {
+      const meta = tr.getMeta(assertionDecorationPluginKey)
+      if (meta && Array.isArray(meta.nodeIds)) {
+        return {
+          nodeIds: Array.from(new Set(meta.nodeIds)),
+          decorations: buildAssertionDecorations(newState.doc, Array.from(new Set(meta.nodeIds))),
+        }
+      }
+      if (tr.docChanged && value.nodeIds.length) {
+        return {
+          nodeIds: value.nodeIds,
+          decorations: buildAssertionDecorations(newState.doc, value.nodeIds),
+        }
+      }
+      return value
+    },
+  },
+  props: {
+    decorations(state) {
+      const pluginState = assertionDecorationPluginKey.getState(state)
+      return pluginState?.decorations ?? DecorationSet.empty
+    },
+  },
+})
+
+export const AssertionDecorationExtension = Extension.create({
+  name: 'assertionDecoration',
+  addProseMirrorPlugins() {
+    return [assertionDecorationPlugin]
+  },
+})
 
 const ColoredTableCell = TableCell.extend({
   addAttributes() {
@@ -117,7 +186,10 @@ export const editorExtensions = [
     heading: {
       levels: [1, 2, 3],
     },
+    paragraph: false,
   }),
+  ParagraphWithNodeId,
+  AssertionDecorationExtension,
   
   TextStyle,
   Color.configure({ types: ['textStyle'] }),
