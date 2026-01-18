@@ -36,4 +36,14 @@ export interface ReviewPanelProps {
   integrity: IntegritySummary;
   assertions: AssertionSummary[];
   template: TemplateSummary;
+  auditReady: boolean;
+  onExport?: () => void;
+  offlineSafe: boolean;
+  offlineBlockingReason?: string;
+  versionStamp?: string;
+  timeSnapshot?: unknown;
+  auditBundleHash?: string;
+  sourceHashes?: Array<{ sourceId: string; hash: string }>;
+  overrideLedgerSnapshot?: unknown;
+  actionLedgerSnapshot?: unknown[];
 }

@@ -1,15 +1,12 @@
-// App.tsx - COMPLETE with Welcome Page + Project System + DataStore
+// App.tsx - COMPLETE with Workspace + Project System + DataStore
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { TopBar } from './components/TopBar/TopBar';
-import { WelcomePage } from './components/Welcome/WelcomePage';
+import React, { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react';
 import './styles/print.css';
 import { EditorComponent } from './components/Editor/EditorComponent';
 import { SpreadsheetEditor } from './components/Spreadsheet/SpreadsheetEditor';
 import { CanvasEditor } from './canvas/CanvasEditor';
 import { AIAssistantPanel } from './components/AI/AIAssistantPanel';
 import { QuantumSheetAIPanel } from './components/Spreadsheet/QuantumSheetAIPanel';
-import { DocumentTabs } from './components/Layout/DocumentTabs';
 import { TableOfContents } from './components/TOC/TableOfContents';
 import { useEditorStore } from './stores/editorStore';
 import { useDataStoreStore } from './stores/dataStoreStore';
@@ -19,6 +16,7 @@ import { TextPreviewPayload } from './ai/previewTypes';
 import type { GuidanceHint } from './ai/guidance/guidanceAnalyzer';
 import { ContextActionPaletteController } from './components/ContextActionPaletteController';
 import { PresentationPreviewPanel } from './components/Presentation/PresentationPreviewPanel';
+import { SystemTopBar } from './components/SystemTopBar/SystemTopBar';
 import {
   TraceabilitySurfaceController,
   useTraceabilitySurfaceController,
@@ -34,8 +32,7 @@ import {
   DEFAULT_AUDIENCE_VARIANT,
   type AudienceVariant,
 } from './canvas/audienceVariants';
-
-type AppView = 'welcome' | 'workspace';
+import type { UndoRedoState } from './components/SystemTopBar/types';
 
 const VariantTraceabilityReset: React.FC<{ variant: AudienceVariant }> = ({ variant }) => {
   const { closeTraceability } = useTraceabilitySurfaceController();
@@ -50,10 +47,21 @@ const VariantTraceabilityReset: React.FC<{ variant: AudienceVariant }> = ({ vari
 function App() {
   const { getActiveDocument } = useEditorStore();
   const activeDoc = getActiveDocument();
+  const [toolbarState, setToolbarState] = useState<UndoRedoState | null>(null);
+  const handleToolbarStateChange = useCallback((state: UndoRedoState) => {
+    setToolbarState(state);
+  }, []);
+  const documentsLength = useEditorStore((state) => state.documents.length);
+  const addDocument = useEditorStore((state) => state.addDocument);
+
+  useLayoutEffect(() => {
+    if (documentsLength === 0) {
+      addDocument('canvas');
+    }
+  }, [documentsLength, addDocument]);
 
   // App state
-  const [currentView, setCurrentView] = useState<AppView>('welcome');
-  const [currentProjectId, setCurrentProjectId] = useState<string | null>(null);
+  const [currentProjectId] = useState<string>(() => `project_${Date.now()}`);
   const [canvasSuggestions, setCanvasSuggestions] = useState<Suggestion[]>([]);
   const [canvasGuidance, setCanvasGuidance] = useState<GuidanceHint[]>([]);
   const [canvasPreview, setCanvasPreview] = useState<TextPreviewPayload | null>(null);
@@ -233,34 +241,6 @@ function App() {
     setExportStatus,
   ]);
 
-  // Handle create new project
-  const handleCreateProject = () => {
-    console.log('📁 Creating new project...');
-    const projectId = `project_${Date.now()}`;
-    setCurrentProjectId(projectId);
-    setCurrentView('workspace');
-    console.log('✅ New project created:', projectId);
-  };
-
-  // Handle open existing project
-  const handleOpenProject = () => {
-    console.log('📂 Opening existing project...');
-    // TODO: Integrate with Tauri file dialog
-    // For now, create a new project
-    const projectId = `project_${Date.now()}`;
-    setCurrentProjectId(projectId);
-    setCurrentView('workspace');
-    console.log('✅ Project opened:', projectId);
-  };
-
-  // Handle open recent project
-  const handleOpenRecentProject = (projectId: string) => {
-    console.log('📂 Opening recent project:', projectId);
-    setCurrentProjectId(projectId);
-    setCurrentView('workspace');
-    console.log('✅ Recent project loaded');
-  };
-
   // Render appropriate editor based on document type
   const renderEditor = () => {
     if (!activeDoc) {
@@ -310,6 +290,7 @@ function App() {
             onPreviewStateChange={handlePreviewStateChange}
             onPresentationMapChange={handlePresentationMapChange}
             audienceVariant={audienceVariant}
+            onToolbarStateChange={handleToolbarStateChange}
           />
         );
 
@@ -353,28 +334,9 @@ function App() {
     }
   }, [presentationEligibility.isEligible, presentationPreviewOpen, resetPresentationPreviewState]);
 
-  // Render Welcome Page or Workspace
-  const appContent =
-    currentView === 'welcome' ? (
-      <WelcomePage
-        onCreateProject={handleCreateProject}
-        onOpenProject={handleOpenProject}
-        onOpenRecentProject={handleOpenRecentProject}
-      />
-    ) : (
-      <div className="h-screen flex flex-col bg-white overflow-hidden">
-      
-      {/* Top Bar */}
-      <TopBar
-        audienceVariant={audienceVariant}
-        onAudienceVariantChange={setAudienceVariant}
-        showAudienceVariant={activeDoc?.type === 'canvas'}
-      />
-
-      {/* MAIN LAYOUT: LEFT PANEL + CENTER */}
+  const workspaceContent = (
+    <div className="h-screen flex flex-col bg-white overflow-hidden">
       <div className="flex-1 flex overflow-hidden">
-        
-        {/* LEFT PANEL: AI ASSISTANT (Resizable, Context-Aware) */}
         {activeDoc?.type === 'spreadsheet' ? (
           <QuantumSheetAIPanel />
         ) : (
@@ -400,15 +362,12 @@ function App() {
           />
         )}
 
-        {/* CENTER: Document Tabs + Editor */}
         <div className="flex-1 flex flex-col overflow-hidden min-w-[600px]">
-          
-          {/* Document Tabs */}
-          <div className="w-full flex justify-start border-b tabs-bar">
-            <DocumentTabs />
-          </div>
-
-          {/* Editor Area */}
+          <SystemTopBar
+            undoRedoState={toolbarState}
+            currentView={audienceVariant}
+            onViewChange={setAudienceVariant}
+          />
           <div
             className={`flex-1 overflow-hidden editor-mode-shell ${
               activeDoc?.type === 'spreadsheet' ? 'bg-white' : 'bg-[#F2F2F2]'
@@ -420,10 +379,8 @@ function App() {
             </div>
           </div>
         </div>
-
       </div>
 
-      {/* Table of Contents (absolutely positioned) */}
       <TableOfContents />
       {presentationPreviewOpen &&
         presentationSource &&
@@ -444,13 +401,13 @@ function App() {
           />
         )}
     </div>
-    );
+  );
 
   return (
     <TraceabilitySurfaceController>
       <ContextActionPaletteController>
         <VariantTraceabilityReset variant={audienceVariant} />
-        {appContent}
+        {workspaceContent}
       </ContextActionPaletteController>
     </TraceabilitySurfaceController>
   );

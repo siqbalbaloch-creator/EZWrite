@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Settings, Paperclip, ArrowUp } from 'lucide-react';
+import { Settings } from 'lucide-react';
 import { useEditorStore } from '../../stores/editorStore';
 import { type Suggestion } from '../../commandPalette/suggestions/AISuggestionGenerator';
 import { TextPreviewPayload } from '../../ai/previewTypes';
@@ -24,7 +24,6 @@ interface AIAssistantPanelProps {
   hasPresentationIntent?: boolean;
 }
 
-const modePlaceholder = 'Tell the assistant what you are working on...';
 export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
   canvasSuggestions = [],
   guidanceHints = [],
@@ -48,9 +47,7 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
     () => guidance.filter((hint) => !dismissedGuidanceSet.has(hint.id)),
     [guidance, dismissedGuidanceSet],
   );
-  const [prompt, setPrompt] = useState('');
   const [dismissedDenseKey, setDismissedDenseKey] = useState<string | null>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
   const iconTint = useMemo(() => {
     const typeColor: Record<string, string> = {
       spreadsheet: '#10b981',
@@ -65,6 +62,18 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
     if (!preview?.suggestionId) return safeSuggestions;
     return safeSuggestions.filter((suggestion) => suggestion.id !== preview.suggestionId);
   }, [preview?.suggestionId, safeSuggestions]);
+  const isFreshCanvas =
+    activeDoc?.type === 'canvas' &&
+    !activeDoc?.isModified &&
+    (activeDoc.content ?? '').trim() === '<p></p>';
+  const displaySuggestions = useMemo(
+    () => (isFreshCanvas ? visibleSuggestions.slice(0, 1) : visibleSuggestions),
+    [isFreshCanvas, visibleSuggestions],
+  );
+  const displayGuidance = useMemo(
+    () => (isFreshCanvas ? [] : visibleGuidance),
+    [isFreshCanvas, visibleGuidance],
+  );
   const handleSuggestionClick = (suggestion: Suggestion) => {
     if (preview) {
       onPreviewCancel?.();
@@ -76,9 +85,7 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
       prev.includes(id) ? prev : [...prev, id],
     );
   };
-  const panelClasses = ['ai-panel', prompt ? 'ai-panel-has-input' : '']
-    .filter(Boolean)
-    .join(' ');
+  const panelClasses = 'ai-panel';
   const showPresentationSuggestion = presentationSuggestion?.isVisible ?? false;
   const presentationPreviewOpen = presentationSuggestion?.isPreviewOpen ?? false;
   const presentationPreviewLabel = 'Preview outline';
@@ -109,10 +116,7 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
   }, [guidanceKey]);
 
   return (
-    <div
-      ref={panelRef}
-      className={panelClasses}
-    >
+    <div className={panelClasses}>
       <header className="ai-panel-header">
         <div className="ai-panel-heading">
           <span className="ai-panel-glyph" aria-hidden="true" />
@@ -230,14 +234,14 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
             </div>
           </section>
         )}
-        {visibleGuidance.length > 0 && (
+        {displayGuidance.length > 0 && (
           <section className="ai-guidance-section">
             <div className="ai-section-heading">
               <span>Guidance</span>
               <span className="ai-section-pill">Optional</span>
             </div>
             <div className="ai-guidance-list">
-              {visibleGuidance.map((hint) => (
+              {displayGuidance.map((hint) => (
                 <article key={hint.id} className="ai-guidance-item">
                   <div>
                     <p className="ai-guidance-title">{hint.title}</p>
@@ -261,11 +265,11 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
             <span>Suggestions</span>
             <span className="ai-section-pill">Read-only</span>
           </div>
-          {visibleSuggestions.length === 0 ? (
+          {displaySuggestions.length === 0 ? (
             <p className="ai-empty-state">Select content to see suggestions.</p>
           ) : (
             <div className="ai-suggestion-stack">
-              {visibleSuggestions.map((suggestion) => (
+              {displaySuggestions.map((suggestion) => (
                 <button
                   key={suggestion.id}
                   type="button"
@@ -289,44 +293,6 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
           )}
         </section>
 
-        <div className="ai-panel-chat">
-          <p className="ai-chat-empty">No chat history yet.</p>
-        </div>
-      </div>
-
-      <div className="ai-panel-input">
-        <div className={`ai-input-pill ${prompt ? 'ai-input-pill--active' : ''}`}>
-          <Paperclip
-            size={18}
-            className="ai-pill-icon"
-            style={{ color: prompt ? '#111827' : '#cbd5f5' }}
-          />
-          <input
-            type="text"
-            className="ai-input-field"
-            placeholder={modePlaceholder}
-            value={prompt}
-            onChange={(event) => setPrompt(event.target.value)}
-          />
-          <button
-            type="button"
-            className="ai-input-button"
-            disabled={!prompt.trim()}
-            aria-label="Send message (disabled)"
-          >
-            <ArrowUp
-              size={18}
-              strokeWidth={2}
-              className="ai-input-arrow"
-              style={{
-                color: prompt ? iconTint : '#cbd5f5',
-              }}
-            />
-          </button>
-        </div>
-        <small className="ai-input-note">
-          AI can make mistakes, so double-check it.
-        </small>
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import type { DerivedTableBlock } from './blockTypes';
+import { useIsDocumentLocked } from '../lockState';
 
 const DERIVED_TOOLTIP = 'This table is derived from a source range.';
 const STALE_TOOLTIP =
@@ -99,11 +100,15 @@ export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
     return entries;
   }, [block.logic]);
 
+  const isLocked = useIsDocumentLocked();
+
   const handleRegenerateClick = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     event.stopPropagation();
     const intent = block.lastRegeneratedIntent || block.originalIntent || undefined;
-    onRequestRegenerate?.(intent);
+    if (!isLocked) {
+      onRequestRegenerate?.(intent);
+    }
   };
 
   const handleSourceClick = (sourceBlockId?: string | null) => {
@@ -159,6 +164,7 @@ export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
                   className="derived-table-regenerate"
                   onClick={handleRegenerateClick}
                   title={REGENERATE_TOOLTIP}
+                  disabled={isLocked}
                 >
                   <RefreshCw size={16} />
                 </button>

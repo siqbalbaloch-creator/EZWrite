@@ -5,6 +5,7 @@ import { useContextActionPaletteController } from '../components/ContextActionPa
 import { useTraceabilitySurfaceController } from '../components/Traceability/TraceabilitySurfaceController';
 import type { TraceabilityHandle } from './blockTypes';
 import type { AudienceVariant } from './audienceVariants';
+import { useIsDocumentLocked } from '../lockState';
 
 export type InsightSourceOption = { id: string; label: string };
 
@@ -51,6 +52,8 @@ export const InsightBlockView: React.FC<InsightBlockViewProps> = ({
     [display.title],
   );
 
+  const isLocked = useIsDocumentLocked();
+
   const coreActions = useMemo<ContextActionItem[]>(
     () => {
       const actions: ContextActionItem[] = [
@@ -60,9 +63,11 @@ export const InsightBlockView: React.FC<InsightBlockViewProps> = ({
           icon: <RefreshCw size={16} />,
           onClick: () => {
             hideContextActionPalette();
-            onRegenerate();
+            if (!isLocked) {
+              onRegenerate();
+            }
           },
-          disabled: !canRegenerate || isRegenerating,
+          disabled: !canRegenerate || isRegenerating || isLocked,
         },
       ];
       if (traceabilityHandle) {
@@ -94,6 +99,7 @@ export const InsightBlockView: React.FC<InsightBlockViewProps> = ({
       onRequestDelete,
       traceabilityHandle,
       insightTitle,
+      isLocked,
     ],
   );
 

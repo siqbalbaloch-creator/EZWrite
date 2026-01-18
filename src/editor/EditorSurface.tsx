@@ -27,6 +27,7 @@ interface EditorSurfaceProps {
     blockId: string,
     payload: { nodeId: string },
   ) => void;
+  isLocked?: boolean;
 }
 
 export const EditorSurface: React.FC<EditorSurfaceProps> = ({
@@ -37,6 +38,7 @@ export const EditorSurface: React.FC<EditorSurfaceProps> = ({
   onTextActionRegister,
   assertions = [],
   onMarkAssertion,
+  isLocked = false,
 }) => {
   const { getActiveDocument, updateDocument } = useEditorStore();
   const activeDoc = getActiveDocument();
@@ -45,7 +47,9 @@ export const EditorSurface: React.FC<EditorSurfaceProps> = ({
   const editor = useEditor({
     extensions: editorExtensions,
     content: resolvedContent,
+    editable: !isLocked,
     onUpdate: ({ editor }) => {
+      if (isLocked) return;
       const html = editor.getHTML();
       if (blockId) {
         const plainText = editor.getText({ blockSeparator: '\n' });
@@ -68,9 +72,13 @@ export const EditorSurface: React.FC<EditorSurfaceProps> = ({
 
   useEffect(() => {
     if (!editor) return;
+    editor.setEditable(!isLocked);
+    if (isLocked) {
+      editor.chain().blur().run();
+    }
     enableImageWrapper();
     enableImageResize();
-  }, [editor]);
+  }, [editor, isLocked]);
 
   useEffect(() => {
     if (!editor) return;

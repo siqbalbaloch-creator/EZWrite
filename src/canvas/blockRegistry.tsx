@@ -19,6 +19,7 @@ import {
   SpreadsheetViewBlock,
   TextBlock,
 } from './blockTypes';
+import { useIsDocumentLocked } from '../lockState';
 
 const PlaceholderLayout: React.FC<{ children: React.ReactNode; label: string }> = ({
   children,
@@ -32,10 +33,12 @@ const PlaceholderLayout: React.FC<{ children: React.ReactNode; label: string }> 
 
 const renderTextBlock: BlockRenderer = (block, options) => {
   const textBlock = block as TextBlock;
+  const isLocked = useIsDocumentLocked();
   return (
     <EditorSurface
       blockId={textBlock.id}
       content={textBlock.content ?? ''}
+      isLocked={isLocked}
       onContentChange={(html) =>
         options?.onTextBlockContentChange?.(textBlock.id, html)
       }

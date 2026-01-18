@@ -60,6 +60,7 @@ import {
   type GuidanceContext,
   type GuidanceHint,
 } from '../ai/guidance/guidanceAnalyzer';
+import type { UndoRedoState } from '../components/SystemTopBar/types';
 
 type DerivedVersionRecord = {
   spreadsheetVersion?: number | null;
@@ -278,7 +279,8 @@ interface CanvasEditorProps {
   ) => void;
   onPresentationMapChange?: (source: PresentationPreviewSource) => void;
   onGuidanceChange?: (guidance: GuidanceHint[]) => void;
-  audienceVariant?: AudienceVariant;
+  audienceVariant?: AudienceVariant;
+  onToolbarStateChange?: (state: UndoRedoState) => void;
 }
 
 const createDefaultSections = (): CanvasSection[] => [
@@ -846,6 +848,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   onPresentationMapChange,
   onGuidanceChange = () => {},
   audienceVariant = DEFAULT_AUDIENCE_VARIANT,
+  onToolbarStateChange = () => {},
 }) => {
   void canvasDocument;
   void projectId;
@@ -1896,11 +1899,15 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     dispatch({ type: 'MOVE_BLOCK', sectionId, from, to });
   };
 
-  const handleUndo = () => dispatch({ type: 'UNDO' });
-  const handleRedo = () => dispatch({ type: 'REDO' });
+  const handleUndo = useCallback(() => dispatch({ type: 'UNDO' }), [dispatch]);
+  const handleRedo = useCallback(() => dispatch({ type: 'REDO' }), [dispatch]);
 
   const canUndo = history.past.length > 0;
   const canRedo = history.future.length > 0;
+
+  useEffect(() => {
+    onToolbarStateChange?.({ handleUndo, handleRedo, canUndo, canRedo });
+  }, [handleUndo, handleRedo, canUndo, canRedo, onToolbarStateChange]);
 
   const lastSuggestionKey = useRef<string>('');
   const lastGuidanceKey = useRef<string>('');
@@ -2017,52 +2024,23 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   }, [activeContextOwner, selectionBounds, table, headerRowEnabled]);
 
   return (
-    <div
-      ref={canvasScrollRef}
-      className="canvas-editor-shell"
-      data-variant-mode={variantMode}
+      <div
+        ref={canvasScrollRef}
+        className="canvas-editor-shell"
+        data-variant-mode={variantMode}
         style={{
           width: '100%',
           minHeight: 0,
-          padding: '32px',
+          padding: '12px 16px 8px',
           display: 'flex',
           flexDirection: 'column',
-          gap: '20px',
+          gap: '16px',
           boxSizing: 'border-box',
           overflowY: 'auto',
           overflowX: 'hidden',
           flex: 1,
         }}
       >
-      <div className="canvas-editor-toolbar">
-        <button
-          type="button"
-          onClick={handleUndo}
-          disabled={!canUndo}
-          className="canvas-toolbar-btn"
-        >
-          Undo
-        </button>
-        <button
-          type="button"
-          onClick={handleRedo}
-          disabled={!canRedo}
-          className="canvas-toolbar-btn"
-        >
-          Redo
-        </button>
-      </div>
-      <p
-        style={{
-          margin: 0,
-          fontSize: '1rem',
-          color: '#4b5563',
-          letterSpacing: '0.015em',
-        }}
-      >
-        Canvas Editor (Phase C3 – static sections + creation)
-      </p>
-
       <CanvasSectionRenderer
         sections={canvasState.sections}
         onTitleChange={handleTitleChange}

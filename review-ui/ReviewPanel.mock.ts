@@ -34,7 +34,19 @@ export const mockReviewPanelProps: ReviewPanelProps = {
   template: {
     complete: false,
     missingSections: ['Financial Performance'],
-    missingBlocks: ['Key Insights → insight'],
+    missingBlocks: ['Key Insights'],
     missingBindings: ['Insight must reference derived_table'],
+  },
+  auditReady: false,
+  offlineSafe: false,
+  offlineBlockingReason: 'Offline safety check failed',
+  versionStamp: 'v1',
+  timeSnapshot: { timestamp: '2026-01-01T00:00:00Z' },
+  auditBundleHash: 'bundle-mock',
+  sourceHashes: [{ sourceId: 'source-a', hash: 'hash-a' }],
+  overrideLedgerSnapshot: { overrides: [] },
+  actionLedgerSnapshot: [{ actor: 'user', action: 'edit' }],
+  onExport: () => {
+    // Mock export does nothing.
   },
 };

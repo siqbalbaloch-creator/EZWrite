@@ -33,6 +33,7 @@ interface EditorState {
   setActiveDocument: (id: string) => void;
   getActiveDocument: () => Document | null;
   updateDocumentTitle: (id: string, title: string) => void;
+  duplicateDocument: () => string | null;
 }
 
 // Generate unique ID
@@ -213,6 +214,34 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     return (
       state.documents.find((doc) => doc.id === state.activeDocumentId) || null
     );
+  },
+
+  duplicateDocument: () => {
+    const state = get();
+    const active = state.documents.find((doc) => doc.id === state.activeDocumentId);
+    if (!active) return null;
+
+    const workspaceType = mapDocumentTypeToWorkspaceType(active.type);
+    const workspaceId = useWorkspaceStore
+      .getState()
+      .createWorkspace(workspaceType, `${active.title} (Copy)`);
+
+    const duplicate: Document = {
+      ...active,
+      id: generateId(),
+      title: `${active.title} (Copy)`,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      isModified: false,
+      workspaceId,
+    };
+
+    set((state) => ({
+      documents: [...state.documents, duplicate],
+      activeDocumentId: duplicate.id,
+    }));
+
+    return duplicate.id;
   },
 
   updateDocumentTitle: (id: string, title: string) => {

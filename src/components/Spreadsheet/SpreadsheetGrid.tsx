@@ -7,6 +7,7 @@ import { createColumnSchema } from '../../models/dataStore';
 import type { ChartData, TableData, ColumnSchema } from '../../models/dataStore';
 import { useDataStoreStore } from '../../stores/dataStoreStore';
 import { getCellId as getA1CellId, colToLetter, type CellFormat } from '../../stores/spreadsheetStore';
+import { useIsDocumentLocked } from '../../lockState';
 import { useIsolatedSpreadsheetStore } from '../../canvas/SpreadsheetStoreProvider';
 import { shiftA1Formula } from '../../utils/spreadsheetFormula';
 
@@ -85,6 +86,92 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const mergedCells = blockStore((s) => s.mergedCells);
   const cellMergeMap = blockStore((s) => s.cellMergeMap);
   const headerRowEnabled = blockStore((s) => s.headerRowEnabled);
+  const isLocked = useIsDocumentLocked();
+  const allowMutations = !isLocked;
+  const safeSetSpreadsheetCellValue = useCallback(
+    (cellId: string, value: string | number) => {
+      if (!allowMutations) return;
+      setSpreadsheetCellValue(cellId, value);
+    },
+    [allowMutations, setSpreadsheetCellValue],
+  );
+  const safeSetSpreadsheetCellFormula = useCallback(
+    (cellId: string, formula: string) => {
+      if (!allowMutations) return;
+      setSpreadsheetCellFormula(cellId, formula);
+    },
+    [allowMutations, setSpreadsheetCellFormula],
+  );
+  const safeUpdateCellValue = useCallback(
+    (tableIdArg: string, rowIdArg: string, colIdArg: string, valueArg: any) => {
+      if (!allowMutations) return;
+      updateCellValue(tableIdArg, rowIdArg, colIdArg, valueArg);
+    },
+    [allowMutations, updateCellValue],
+  );
+  const safeSetCellFormat = useCallback(
+    (cellKey: string, format: CellFormat | null) => {
+      if (!allowMutations) return;
+      setCellFormat(cellKey, format);
+    },
+    [allowMutations, setCellFormat],
+  );
+  const safeSetColumnWidth = useCallback(
+    (columnIndex: number, width: number) => {
+      if (!allowMutations) return;
+      setColumnWidth(columnIndex, width);
+    },
+    [allowMutations, setColumnWidth],
+  );
+  const safeSetRowHeight = useCallback(
+    (rowIndex: number, height: number) => {
+      if (!allowMutations) return;
+      setRowHeight(rowIndex, height);
+    },
+    [allowMutations, setRowHeight],
+  );
+  const safeAddRow = useCallback(
+    async (tableIdArg: string) => {
+      if (!allowMutations) return null;
+      return addRow(tableIdArg);
+    },
+    [allowMutations, addRow],
+  );
+  const safeDeleteRow = useCallback(
+    (tableIdArg: string, rowIdArg: string) => {
+      if (!allowMutations) return;
+      deleteRow(tableIdArg, rowIdArg);
+    },
+    [allowMutations, deleteRow],
+  );
+  const safeAddColumn = useCallback(
+    async (tableIdArg: string, meta: { name: string; type: string }) => {
+      if (!allowMutations) return null;
+      return addColumn(tableIdArg, meta);
+    },
+    [allowMutations, addColumn],
+  );
+  const safeUpdateColumnSchema = useCallback(
+    (tableIdArg: string, columnId: string, updates: { name: string }) => {
+      if (!allowMutations) return;
+      updateColumnSchema(tableIdArg, columnId, updates);
+    },
+    [allowMutations, updateColumnSchema],
+  );
+  const safeUpdateData = useCallback(
+    (tableIdArg: string, updater: () => any) => {
+      if (!allowMutations) return;
+      return updateData(tableIdArg, updater);
+    },
+    [allowMutations, updateData],
+  );
+  const safeSetIsFillDragging = useCallback(
+    (value: boolean) => {
+      if (!allowMutations) return;
+      setIsFillDragging(value);
+    },
+    [allowMutations, setIsFillDragging],
+  );
 
   const [table, setTable] = useState<TableData | null>(() => getTable(tableId));
   const [selectedCell, setSelectedCell] = useState<{ rowId: string; colId: string } | null>(null);
@@ -260,7 +347,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   // Auto-seed a first column if table has none, so the grid can render and accept data entry.
   useEffect(() => {
     if (tableId && table && (table.columns?.length || 0) === 0) {
-      addColumn(tableId, { name: 'Column 1', type: 'string' });
+      safeAddColumn(tableId, { name: 'Column 1', type: 'string' });
     }
   }, [tableId, table, addColumn]);
 
@@ -269,7 +356,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     if (!columns) return;
     columns.forEach((_, idx) => {
       if (!columnWidths.has(idx)) {
-        setColumnWidth(idx, DEFAULT_COL_WIDTH);
+        safeSetColumnWidth(idx, DEFAULT_COL_WIDTH);
       }
     });
   }, [columns, columnWidths, setColumnWidth]);
@@ -278,7 +365,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     async (targetIndex: number) => {
       let currentRows = rowsData.length;
       while (currentRows <= targetIndex) {
-        const newId = await addRow(tableId);
+      const newId = await safeAddRow(tableId);
         setRecentRowId(newId);
         currentRows += 1;
       }
@@ -292,7 +379,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     async (targetIndex: number) => {
       let currentCols = columns.length;
       while (currentCols <= targetIndex) {
-        await addColumn(tableId, { name: `Column ${currentCols + 1}` });
+        await safeAddColumn(tableId, { name: `Column ${currentCols + 1}` });
         currentCols += 1;
       }
       return getColId(targetIndex) || columns[targetIndex]?.id;
@@ -493,7 +580,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       return;
     }
     isFillDraggingRef.current = false;
-    setIsFillDragging(false);
+    safeSetIsFillDragging(false);
     selectionStartRef.current = null;
     dragActiveRef.current = false;
     shiftExtendRef.current = false;
@@ -671,8 +758,8 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         const targetA1 = getA1CellId(row, col);
         if (src.formula) {
           const shifted = shiftA1Formula(src.formula, rowDelta, colDelta);
-          updateCellValue(tableId, rowId, colId, shifted);
-          setSpreadsheetCellFormula(targetA1, shifted);
+          safeUpdateCellValue(tableId, rowId, colId, shifted);
+          safeSetSpreadsheetCellFormula(targetA1, shifted);
           onCellChange?.(row, col, shifted);
         } else {
           let nextValue = src.value;
@@ -714,11 +801,11 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
               nextValue = src.value + (col - base.minCol);
             }
           }
-          updateCellValue(tableId, rowId, colId, nextValue ?? '');
-          setSpreadsheetCellValue(targetA1, nextValue ?? '');
+           safeUpdateCellValue(tableId, rowId, colId, nextValue ?? '');
+          safeSetSpreadsheetCellValue(targetA1, nextValue ?? '');
           onCellChange?.(row, col, nextValue ?? '');
         }
-        setCellFormat(targetA1, src.format ?? null);
+        safeSetCellFormat(targetA1, src.format ?? null);
       }
     }
   }, [
@@ -730,12 +817,12 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     onRecordUndo,
     onCellChange,
     rowsData,
-    setIsFillDragging,
-    setSpreadsheetCellFormula,
-    setSpreadsheetCellValue,
-    setCellFormat,
+    safeSetIsFillDragging,
+    safeSetSpreadsheetCellFormula,
+    safeSetSpreadsheetCellValue,
+    safeSetCellFormat,
     tableId,
-    updateCellValue,
+    safeUpdateCellValue,
   ]);
 
   useEffect(() => {
@@ -835,11 +922,11 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
           if (cell.formula) {
             const shifted = shiftA1Formula(cell.formula, rowDelta, colDelta);
             updateCellValue(tableId, rowId, colId, shifted);
-            setSpreadsheetCellFormula(targetA1, shifted);
+            safeSetSpreadsheetCellFormula(targetA1, shifted);
             onCellChange?.(targetRow, targetCol, shifted);
           } else {
             updateCellValue(tableId, rowId, colId, cell.value ?? '');
-            setSpreadsheetCellValue(targetA1, cell.value ?? '');
+            safeSetSpreadsheetCellValue(targetA1, cell.value ?? '');
             onCellChange?.(targetRow, targetCol, cell.value ?? '');
           }
           setCellFormat(targetA1, cell.format ?? null);
@@ -853,8 +940,8 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       getRowId,
       onCellChange,
       onRecordUndo,
-      setSpreadsheetCellFormula,
-      setSpreadsheetCellValue,
+      safeSetSpreadsheetCellFormula,
+      safeSetSpreadsheetCellValue,
       setCellFormat,
       tableId,
       updateCellValue,
@@ -1287,7 +1374,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       const insertAt = Math.min(cols.length, Math.max(0, afterIndex + 1));
       const nextCols = [...cols.slice(0, insertAt), nextCol, ...cols.slice(insertAt)];
 
-      updateData(table.id, () => ({
+      safeUpdateData(table.id, () => ({
         columns: nextCols,
         cols: nextCols.length,
         version: (table.version || 1) + 1,
@@ -1308,7 +1395,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     const col = columns.find((c) => c.id === editingColumnId);
     const nextName = editingColumnName.trim() || col?.name || '';
     if (nextName && col && nextName !== col.name) {
-      updateColumnSchema(tableId, col.id, { name: nextName });
+      safeUpdateColumnSchema(tableId, col.id, { name: nextName });
     }
     setEditingColumnId(null);
     setEditingColumnName('');
@@ -1451,7 +1538,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         nextRows[rowIndex] = { ...row, values: nextValues };
       });
 
-      updateData(table.id, () => ({
+      safeUpdateData(table.id, () => ({
         columns: nextColumns,
         cols: nextColumns.length,
         rowData: nextRows,
@@ -1507,9 +1594,9 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         bounds ?? { minRow: row, maxRow: row, minCol: col, maxCol: col };
       fillTargetRef.current = { row, col };
       isFillDraggingRef.current = true;
-      setIsFillDragging(true);
+      safeSetIsFillDragging(true);
     },
-    [getSelectionBounds, setIsFillDragging],
+    [getSelectionBounds, safeSetIsFillDragging],
   );
 
 
@@ -1536,7 +1623,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         }
       });
 
-      updateData(table.id, () => ({
+      safeUpdateData(table.id, () => ({
         columns: nextCols,
         cols: nextCols.length,
         rowData: nextRowData,
@@ -1583,7 +1670,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       }
 
       const timer = window.setTimeout(() => {
-        deleteRow(tableId, rowId);
+        safeDeleteRow(tableId, rowId);
         setDeletingRowIds((prev) => {
           const next = new Set(prev);
           next.delete(rowId);
@@ -1619,7 +1706,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       const onMove = (e: MouseEvent) => {
         const delta = e.clientX - startX;
         const next = Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, startWidth + delta));
-        setColumnWidth(col, next);
+        safeSetColumnWidth(col, next);
       };
 
       const onUp = () => {
@@ -1663,7 +1750,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         const current = getColumnWidth(col);
         if (next > current) {
           onRecordUndo?.();
-          setColumnWidth(col, next);
+          safeSetColumnWidth(col, next);
         }
       },
       [columns, rowCount, rowsData, getRowId, getColId, getColumnWidth, onRecordUndo, setColumnWidth],
@@ -1677,7 +1764,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       const onMove = (e: MouseEvent) => {
         const delta = e.clientY - startY;
         const next = Math.max(MIN_ROW_HEIGHT, Math.min(MAX_ROW_HEIGHT, startHeight + delta));
-        setRowHeight(row, next);
+        safeSetRowHeight(row, next);
       };
 
       const onUp = () => {
@@ -1759,7 +1846,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       const current = getRowHeight(row);
       if (maxHeight > current) {
         onRecordUndo?.();
-        setRowHeight(row, maxHeight);
+        safeSetRowHeight(row, maxHeight);
       }
     },
     [colCount, getColId, rowsData, measureWrappedHeight, getColumnWidth, getRowHeight, onRecordUndo, setRowHeight],
@@ -2435,7 +2522,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                   className="add-row-btn"
                   onClick={async () => {
                     onRecordUndo?.();
-                    const id = await addRow(tableId);
+                    const id = await safeAddRow(tableId);
                     setRecentRowId(id);
                     focusRowStart(id);
                   }}
