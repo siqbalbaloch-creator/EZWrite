@@ -55,6 +55,11 @@ import type {
 import type { Assertion } from '../truth/assertions';
 import { TextContext } from './textContext';
 import { TextActionHandler, TextPreviewPayload } from '../ai/previewTypes';
+import {
+  getCanvasGuidance,
+  type GuidanceContext,
+  type GuidanceHint,
+} from '../ai/guidance/guidanceAnalyzer';
 
 type DerivedVersionRecord = {
   spreadsheetVersion?: number | null;
@@ -272,6 +277,7 @@ interface CanvasEditorProps {
     actions?: { onApply: () => void; onCancel: () => void },
   ) => void;
   onPresentationMapChange?: (source: PresentationPreviewSource) => void;
+  onGuidanceChange?: (guidance: GuidanceHint[]) => void;
   audienceVariant?: AudienceVariant;
 }
 
@@ -838,6 +844,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   onRegisterPreviewHandler,
   onPreviewStateChange,
   onPresentationMapChange,
+  onGuidanceChange = () => {},
   audienceVariant = DEFAULT_AUDIENCE_VARIANT,
 }) => {
   void canvasDocument;
@@ -901,6 +908,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     activeTableId ? s.getTable(activeTableId) : null,
   );
   const getTable = useDataStoreStore((s) => s.getTable);
+  const tableLookup = useCallback((tableId: string) => getTable(tableId), [getTable]);
 
   const hydrateTextRegistry = useCallback(
     (state: CanvasState) => {
@@ -1895,6 +1903,18 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const canRedo = history.future.length > 0;
 
   const lastSuggestionKey = useRef<string>('');
+  const lastGuidanceKey = useRef<string>('');
+  const guidanceContext = useMemo<GuidanceContext>(
+    () => ({
+      sections: canvasState.sections,
+      getTable: tableLookup,
+    }),
+    [canvasState.sections, tableLookup],
+  );
+  const canvasGuidance = useMemo(
+    () => getCanvasGuidance(guidanceContext),
+    [guidanceContext],
+  );
 
   const emitSuggestionsIfChanged = useCallback(
     (items: Suggestion[]) => {
@@ -1905,6 +1925,17 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       }
     },
     [onSuggestionsChange],
+  );
+
+  const emitGuidanceIfChanged = useCallback(
+    (items: GuidanceHint[]) => {
+      const key = JSON.stringify(items.map((item) => item.id));
+      if (lastGuidanceKey.current !== key) {
+        lastGuidanceKey.current = key;
+        onGuidanceChange(items);
+      }
+    },
+    [onGuidanceChange],
   );
 
   const hasTextSelection =
@@ -1937,6 +1968,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   useEffect(() => {
     emitSuggestionsIfChanged(activeCanvasSuggestions);
   }, [activeCanvasSuggestions, emitSuggestionsIfChanged]);
+
+  useEffect(() => {
+    emitGuidanceIfChanged(canvasGuidance);
+  }, [canvasGuidance, emitGuidanceIfChanged]);
 
   useEffect(() => {
     if (activeContextOwner !== 'spreadsheet') {

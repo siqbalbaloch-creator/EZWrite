@@ -3,10 +3,12 @@ import { Settings, Paperclip, ArrowUp } from 'lucide-react';
 import { useEditorStore } from '../../stores/editorStore';
 import { type Suggestion } from '../../commandPalette/suggestions/AISuggestionGenerator';
 import { TextPreviewPayload } from '../../ai/previewTypes';
+import type { GuidanceHint } from '../../ai/guidance/guidanceAnalyzer';
 import './AIAssistantPanel.css';
 
 interface AIAssistantPanelProps {
   canvasSuggestions?: Suggestion[];
+  guidanceHints?: GuidanceHint[];
   preview?: TextPreviewPayload | null;
   onSuggestionSelect?: (suggestion: Suggestion) => void;
   onPreviewApply?: () => void;
@@ -25,6 +27,7 @@ interface AIAssistantPanelProps {
 const modePlaceholder = 'Tell the assistant what you are working on...';
 export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
   canvasSuggestions = [],
+  guidanceHints = [],
   preview = null,
   onSuggestionSelect,
   onPreviewApply,
@@ -36,6 +39,15 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
 }) => {
   const { getActiveDocument } = useEditorStore();
   const activeDoc = getActiveDocument();
+  const guidance = guidanceHints;
+  const [dismissedGuidanceIds, setDismissedGuidanceIds] = useState<string[]>([]);
+  const guidanceKeyRef = useRef<string>('');
+  const guidanceKey = guidance.map((hint) => hint.id).join('|');
+  const dismissedGuidanceSet = useMemo(() => new Set(dismissedGuidanceIds), [dismissedGuidanceIds]);
+  const visibleGuidance = useMemo(
+    () => guidance.filter((hint) => !dismissedGuidanceSet.has(hint.id)),
+    [guidance, dismissedGuidanceSet],
+  );
   const [prompt, setPrompt] = useState('');
   const [dismissedDenseKey, setDismissedDenseKey] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -58,6 +70,11 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
       onPreviewCancel?.();
     }
     onSuggestionSelect?.(suggestion);
+  };
+  const handleGuidanceDismiss = (id: string) => {
+    setDismissedGuidanceIds((prev) =>
+      prev.includes(id) ? prev : [...prev, id],
+    );
   };
   const panelClasses = ['ai-panel', prompt ? 'ai-panel-has-input' : '']
     .filter(Boolean)
@@ -83,6 +100,13 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
       setDismissedDenseKey(null);
     }
   }, [dismissedDenseKey, previewRevisionKey]);
+
+  useEffect(() => {
+    if (guidanceKeyRef.current !== guidanceKey) {
+      guidanceKeyRef.current = guidanceKey;
+      setDismissedGuidanceIds([]);
+    }
+  }, [guidanceKey]);
 
   return (
     <div
@@ -203,6 +227,32 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
               >
                 Dismiss
               </button>
+            </div>
+          </section>
+        )}
+        {visibleGuidance.length > 0 && (
+          <section className="ai-guidance-section">
+            <div className="ai-section-heading">
+              <span>Guidance</span>
+              <span className="ai-section-pill">Optional</span>
+            </div>
+            <div className="ai-guidance-list">
+              {visibleGuidance.map((hint) => (
+                <article key={hint.id} className="ai-guidance-item">
+                  <div>
+                    <p className="ai-guidance-title">{hint.title}</p>
+                    <p className="ai-guidance-message">{hint.message}</p>
+                    <p className="ai-guidance-target">{hint.target}</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="ai-guidance-dismiss"
+                    onClick={() => handleGuidanceDismiss(hint.id)}
+                  >
+                    Dismiss
+                  </button>
+                </article>
+              ))}
             </div>
           </section>
         )}

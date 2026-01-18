@@ -16,6 +16,7 @@ import { useDataStoreStore } from './stores/dataStoreStore';
 import './components/Tables/NotionTable.css';
 import { type Suggestion } from './commandPalette/suggestions/AISuggestionGenerator';
 import { TextPreviewPayload } from './ai/previewTypes';
+import type { GuidanceHint } from './ai/guidance/guidanceAnalyzer';
 import { ContextActionPaletteController } from './components/ContextActionPaletteController';
 import { PresentationPreviewPanel } from './components/Presentation/PresentationPreviewPanel';
 import {
@@ -54,6 +55,7 @@ function App() {
   const [currentView, setCurrentView] = useState<AppView>('welcome');
   const [currentProjectId, setCurrentProjectId] = useState<string | null>(null);
   const [canvasSuggestions, setCanvasSuggestions] = useState<Suggestion[]>([]);
+  const [canvasGuidance, setCanvasGuidance] = useState<GuidanceHint[]>([]);
   const [canvasPreview, setCanvasPreview] = useState<TextPreviewPayload | null>(null);
   const [canvasPreviewActions, setCanvasPreviewActions] = useState<
     { onApply?: () => void; onCancel?: () => void } | null
@@ -303,6 +305,7 @@ function App() {
             document={activeDoc}
             projectId={currentProjectId}
             onSuggestionsChange={setCanvasSuggestions}
+            onGuidanceChange={setCanvasGuidance}
             onRegisterPreviewHandler={handleRegisterPreviewHandler}
             onPreviewStateChange={handlePreviewStateChange}
             onPresentationMapChange={handlePresentationMapChange}
@@ -324,6 +327,7 @@ function App() {
       setPresentationSource(null);
       setPresentationPreviewDismissed(false);
       resetPresentationPreviewState();
+      setCanvasGuidance([]);
       presentationMapKeyRef.current = '';
     }
   }, [activeDoc?.type, resetPresentationPreviewState]);
@@ -377,6 +381,7 @@ function App() {
           <AIAssistantPanel
             canvasSuggestions={canvasSuggestions}
             preview={canvasPreview}
+            guidanceHints={canvasGuidance}
             onSuggestionSelect={handleSuggestionSelect}
             onPreviewApply={canvasPreviewActions?.onApply}
             onPreviewCancel={canvasPreviewActions?.onCancel}
