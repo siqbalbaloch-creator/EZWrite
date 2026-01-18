@@ -5,13 +5,8 @@ import type {
   SpreadsheetViewBlock,
   TextBlock,
 } from '../../canvas/blockTypes';
-
-export interface GuidanceHint {
-  id: string;
-  title: string;
-  message: string;
-  target: string;
-}
+import type { GuidanceHint } from './types';
+import { getTemplateGuidance } from './templateGuidance';
 
 export interface GuidanceContext {
   sections: CanvasSection[];
@@ -162,5 +157,6 @@ export const getCanvasGuidance = ({ sections, getTable }: GuidanceContext): Guid
     });
   }
 
-  return hints;
+  const templateHints = getTemplateGuidance(sections);
+  return [...hints, ...templateHints];
 };
