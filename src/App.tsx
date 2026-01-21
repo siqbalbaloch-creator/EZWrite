@@ -1,14 +1,14 @@
 // App.tsx - COMPLETE with Workspace + Project System + DataStore
 
-import React, { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import './styles/print.css';
 import { EditorComponent } from './components/Editor/EditorComponent';
 import { SpreadsheetEditor } from './components/Spreadsheet/SpreadsheetEditor';
-import { CanvasEditor } from './canvas/CanvasEditor';
+import { CanvasEditor, TEMPLATE_DEFINITIONS, TemplateId } from './canvas/CanvasEditor';
 import { AIAssistantPanel } from './components/AI/AIAssistantPanel';
 import { QuantumSheetAIPanel } from './components/Spreadsheet/QuantumSheetAIPanel';
 import { TableOfContents } from './components/TOC/TableOfContents';
-import { useEditorStore } from './stores/editorStore';
+import { useEditorStore, type Document } from './stores/editorStore';
 import { useDataStoreStore } from './stores/dataStoreStore';
 import './components/Tables/NotionTable.css';
 import { type Suggestion } from './commandPalette/suggestions/AISuggestionGenerator';
@@ -16,7 +16,6 @@ import { TextPreviewPayload } from './ai/previewTypes';
 import type { GuidanceHint } from './ai/guidance/guidanceAnalyzer';
 import { ContextActionPaletteController } from './components/ContextActionPaletteController';
 import { PresentationPreviewPanel } from './components/Presentation/PresentationPreviewPanel';
-import { SystemTopBar } from './components/SystemTopBar/SystemTopBar';
 import {
   TraceabilitySurfaceController,
   useTraceabilitySurfaceController,
@@ -32,6 +31,7 @@ import {
   DEFAULT_AUDIENCE_VARIANT,
   type AudienceVariant,
 } from './canvas/audienceVariants';
+import { SystemTopBar } from './components/SystemTopBar/SystemTopBar';
 import type { UndoRedoState } from './components/SystemTopBar/types';
 
 const VariantTraceabilityReset: React.FC<{ variant: AudienceVariant }> = ({ variant }) => {
@@ -44,21 +44,114 @@ const VariantTraceabilityReset: React.FC<{ variant: AudienceVariant }> = ({ vari
   return null;
 };
 
+const formatRelativeTime = (value: Date | string | number): string => {
+  const now = Date.now();
+  const target = value instanceof Date ? value : new Date(value);
+  const diff = now - target.getTime();
+  if (diff < 60_000) {
+    return 'moments ago';
+  }
+  const minutes = Math.round(diff / 60_000);
+  if (minutes < 60) {
+    return `${minutes}m ago`;
+  }
+  const hours = Math.round(diff / 3_600_000);
+  if (hours < 24) {
+    return `${hours}h ago`;
+  }
+  const days = Math.round(diff / 86_400_000);
+  if (days < 7) {
+    return `${days}d ago`;
+  }
+  return target.toLocaleDateString();
+};
+
+const STATUS_LABELS = ['Draft', 'Needs attention', 'Locked'];
+
 function App() {
-  const { getActiveDocument } = useEditorStore();
+  const addDocument = useEditorStore((state) => state.addDocument);
+  const setActiveDocument = useEditorStore((state) => state.setActiveDocument);
+  const updateDocumentTitle = useEditorStore((state) => state.updateDocumentTitle);
+  const documents = useEditorStore((state) => state.documents);
+  const getActiveDocument = useEditorStore((state) => state.getActiveDocument);
   const activeDoc = getActiveDocument();
+  const [landingPageOpen, setLandingPageOpen] = useState(true);
+  const [pendingTemplate, setPendingTemplate] = useState<
+    { docId: string; templateId: TemplateId } | null
+  >(null);
+  const [pendingDataDropId, setPendingDataDropId] = useState<string | null>(null);
+  const [showHistorySelector, setShowHistorySelector] = useState(false);
+  const goToLandingPage = useCallback(() => {
+    setLandingPageOpen(true);
+    setPendingTemplate(null);
+    setPendingDataDropId(null);
+    setShowHistorySelector(false);
+  }, []);
+  const openExistingCanvas = useCallback(
+    (docId: string) => {
+      setActiveDocument(docId);
+      setLandingPageOpen(false);
+      setPendingTemplate(null);
+      setPendingDataDropId(null);
+      setShowHistorySelector(false);
+    },
+    [setActiveDocument],
+  );
+  const createCanvasFromTemplate = useCallback(
+    (templateId: TemplateId) => {
+      addDocument('canvas');
+      const headState = useEditorStore.getState();
+      const newDoc = headState.documents[headState.documents.length - 1];
+      if (!newDoc) return;
+      setActiveDocument(newDoc.id);
+      setLandingPageOpen(false);
+      setPendingTemplate({ docId: newDoc.id, templateId });
+      setPendingDataDropId(null);
+      setShowHistorySelector(false);
+    },
+    [addDocument, setActiveDocument],
+  );
+  const createDataDropCanvas = useCallback(() => {
+    addDocument('canvas');
+    const headState = useEditorStore.getState();
+    const newDoc = headState.documents[headState.documents.length - 1];
+    if (!newDoc) return;
+    setActiveDocument(newDoc.id);
+    setLandingPageOpen(false);
+    setPendingTemplate(null);
+    setPendingDataDropId(newDoc.id);
+    setShowHistorySelector(false);
+  }, [addDocument, setActiveDocument]);
+  const sortedDocuments = useMemo(
+    () =>
+      [...documents].sort(
+        (a, b) =>
+          new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+      ),
+    [documents],
+  );
+  const recentDocuments = sortedDocuments.slice(0, 5);
+  const isDataDropActive =
+    pendingDataDropId !== null && activeDoc?.id === pendingDataDropId;
+  const activeDocIndex = activeDoc
+    ? sortedDocuments.findIndex((doc) => doc.id === activeDoc.id)
+    : -1;
+  const activeDocStatus =
+    activeDocIndex >= 0
+      ? STATUS_LABELS[activeDocIndex % STATUS_LABELS.length]
+      : STATUS_LABELS[0];
+  const handleDocumentTitleChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      if (!activeDoc) return;
+      updateDocumentTitle(activeDoc.id, event.target.value);
+    },
+    [activeDoc, updateDocumentTitle],
+  );
+
   const [toolbarState, setToolbarState] = useState<UndoRedoState | null>(null);
   const handleToolbarStateChange = useCallback((state: UndoRedoState) => {
     setToolbarState(state);
   }, []);
-  const documentsLength = useEditorStore((state) => state.documents.length);
-  const addDocument = useEditorStore((state) => state.addDocument);
-
-  useLayoutEffect(() => {
-    if (documentsLength === 0) {
-      addDocument('canvas');
-    }
-  }, [documentsLength, addDocument]);
 
   // App state
   const [currentProjectId] = useState<string>(() => `project_${Date.now()}`);
@@ -243,6 +336,143 @@ function App() {
 
   // Render appropriate editor based on document type
   const renderEditor = () => {
+    if (landingPageOpen) {
+      return (
+        <div className="landing-page-shell">
+          <div className="landing-page-content">
+            <header className="landing-page-header">
+              <p className="landing-page-brand">EZWrite</p>
+              <h1 className="landing-page-title">
+                Audit-ready canvases for structured decision narratives
+              </h1>
+              <p className="landing-page-subtext">
+                Every canvas preserves traceability, review status, and locking integrity.
+              </p>
+            </header>
+
+            <section className="landing-section landing-recent-section">
+              <div className="landing-section-heading">
+                <h2>Recent canvases</h2>
+              </div>
+              {recentDocuments.length ? (
+                <div className="landing-recent-list">
+                  {recentDocuments.map((doc) => (
+                    <button
+                      key={doc.id}
+                      type="button"
+                      className="landing-recent-row"
+                      onClick={() => openExistingCanvas(doc.id)}
+                    >
+                      <div className="landing-recent-row-main">
+                        <span className="landing-recent-title">{doc.title}</span>
+                        <span className="landing-status-badge">
+                          {
+                            STATUS_LABELS[
+                              sortedDocuments.findIndex((entry) => entry.id === doc.id) %
+                                STATUS_LABELS.length
+                            ]
+                          }
+                        </span>
+                      </div>
+                      <span className="landing-recent-meta">
+                        {formatRelativeTime(doc.updatedAt)} last opened
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="landing-empty-state">
+                  No canvases yet. Create one to get started.
+                </p>
+              )}
+              <button
+                type="button"
+                className="landing-secondary-button"
+                onClick={() => setShowHistorySelector(true)}
+                disabled={!documents.length}
+              >
+                Open older canvases
+              </button>
+            </section>
+
+            <section className="landing-section landing-create-section">
+              <div className="landing-section-heading">
+                <h2>New canvas</h2>
+              </div>
+              <div className="landing-template-grid">
+                {TEMPLATE_DEFINITIONS.map((template) => (
+                  <button
+                    key={template.id}
+                      type="button"
+                      className="landing-template-card"
+                      onClick={() => createCanvasFromTemplate(template.id)}
+                    >
+                      <span className="landing-template-title">{template.name}</span>
+                      <span className="landing-template-description">{template.description}</span>
+                    </button>
+                ))}
+              </div>
+            </section>
+
+            <section className="landing-section landing-data-section">
+              <div className="landing-section-heading">
+                <h2>Start from existing data</h2>
+              </div>
+              <p className="landing-data-subtext">
+                Turn Excel or CSV files into structured, professional canvases ready for review.
+              </p>
+              <button
+                type="button"
+                className="landing-primary-button landing-primary-ghost"
+                onClick={createDataDropCanvas}
+              >
+                Create canvas from Excel or CSV
+              </button>
+            </section>
+          </div>
+
+          {showHistorySelector && (
+            <div className="landing-history-overlay">
+              <div className="landing-history-panel">
+                <header className="landing-history-header">
+                  <h3>Older canvases</h3>
+                  <button
+                    type="button"
+                    className="landing-history-close"
+                    onClick={() => setShowHistorySelector(false)}
+                  >
+                    Close
+                  </button>
+                </header>
+                <div className="landing-history-list">
+                  {sortedDocuments.length ? (
+                    sortedDocuments.map((doc, index) => (
+                      <button
+                        key={doc.id}
+                        type="button"
+                        className="landing-history-item"
+                        onClick={() => openExistingCanvas(doc.id)}
+                      >
+                        <span className="landing-history-title">{doc.title}</span>
+                        <div className="landing-history-meta">
+                          <span className="landing-history-status">
+                            {STATUS_LABELS[index % STATUS_LABELS.length]}
+                          </span>
+                          <span>{formatRelativeTime(doc.updatedAt)}</span>
+                        </div>
+                      </button>
+                    ))
+                  ) : (
+                    <p className="landing-empty-state">No historical canvases available.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
     if (!activeDoc) {
       return (
         <div className="flex items-center justify-center h-full">
@@ -279,7 +509,8 @@ function App() {
           </div>
         );
 
-      case 'canvas':
+      case 'canvas': {
+        const isPendingTemplate = pendingTemplate?.docId === activeDoc?.id;
         return (
           <CanvasEditor
             document={activeDoc}
@@ -291,8 +522,13 @@ function App() {
             onPresentationMapChange={handlePresentationMapChange}
             audienceVariant={audienceVariant}
             onToolbarStateChange={handleToolbarStateChange}
+            initialTemplateId={isPendingTemplate ? pendingTemplate?.templateId ?? null : null}
+            initialTemplateDocumentId={isPendingTemplate ? pendingTemplate?.docId ?? null : null}
+            onInitialTemplateApplied={() => setPendingTemplate(null)}
+            isDataDropMode={isDataDropActive}
           />
         );
+      }
 
       case 'report':
       default:

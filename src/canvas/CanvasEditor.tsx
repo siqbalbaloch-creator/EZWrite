@@ -201,6 +201,139 @@ const TEXT_PREVIEW_TRANSFORMS: Record<
   },
 };
 
+export type TemplateId =
+  | 'blank'
+  | 'executive'
+  | 'fpna'
+  | 'sales'
+  | 'research';
+
+export type TemplateSectionSchema = {
+  title: string;
+  blocks: BlockType[];
+};
+
+export interface TemplateDefinition {
+  id: TemplateId;
+  name: string;
+  description: string;
+  sections: TemplateSectionSchema[];
+}
+
+export const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
+  {
+    id: 'blank',
+    name: 'Blank Canvas',
+    description: 'Start with a clean slate.',
+    sections: [{ title: 'Untitled Section', blocks: ['text'] }],
+  },
+  {
+    id: 'executive',
+    name: 'Executive Business Review',
+    description: 'Structure with summary, KPIs, and outlook.',
+    sections: [
+      { title: 'Executive Summary', blocks: ['text'] },
+      { title: 'KPI Overview', blocks: ['spreadsheet', 'derived_table'] },
+      { title: 'Performance Drivers', blocks: ['chart'] },
+      { title: 'Risks & Outlook', blocks: ['text'] },
+    ],
+  },
+  {
+    id: 'fpna',
+    name: 'FP&A Monthly Close Pack',
+    description: 'Capture close narratives, reconciliations, and variances.',
+    sections: [
+      { title: 'Close Summary', blocks: ['text'] },
+      { title: 'Financial Statements', blocks: ['spreadsheet'] },
+      { title: 'Variance Analysis', blocks: ['derived_table'] },
+      { title: 'Commentary & Notes', blocks: ['text'] },
+    ],
+  },
+  {
+    id: 'sales',
+    name: 'Sales Pipeline & Forecast Review',
+    description: 'Review coverage, forecast, and pipeline risks.',
+    sections: [
+      { title: 'Pipeline Snapshot', blocks: ['spreadsheet'] },
+      { title: 'Forecast Outlook', blocks: ['derived_table'] },
+      { title: 'Coverage & Risks', blocks: ['text'] },
+    ],
+  },
+  {
+    id: 'research',
+    name: 'Research / Evidence Report',
+    description: 'Document objectives, evidence, findings, and next steps.',
+    sections: [
+      { title: 'Objective & Hypothesis', blocks: ['text'] },
+      { title: 'Data & Evidence', blocks: ['spreadsheet'] },
+      { title: 'Findings', blocks: ['derived_table'] },
+      { title: 'Next Steps', blocks: ['text'] },
+    ],
+  },
+];
+
+const createTemplateTextBlock = (id: string): TextBlock => ({
+  id,
+  type: 'text',
+  content: '',
+});
+
+const createTemplateSpreadsheetBlock = (id: string): SpreadsheetViewBlock => ({
+  id,
+  type: 'spreadsheet',
+  tableId: `${id}-sheet`,
+});
+
+const createTemplateDerivedBlock = (id: string): DerivedTableBlock => ({
+  id,
+  type: 'derived_table',
+  title: '',
+  sources: [],
+  logic: {
+    selectedColumns: [],
+    filters: [],
+    groupBy: [],
+    aggregations: [],
+    renames: {},
+    sortBy: [],
+  },
+  schema: [],
+  originalIntent: '',
+  lastRegeneratedIntent: '',
+  generatedAt: new Date().toISOString(),
+  isChartable: false,
+  resolvedData: { columns: [], rows: [] },
+  columns: [],
+  rows: [],
+  hasData: false,
+});
+
+const createTemplateChartBlock = (id: string): ChartBlock => ({
+  id,
+  type: 'chart',
+  sourceTableId: `${id}-source`,
+});
+
+export const createTemplateSections = (templateId: TemplateId): CanvasSection[] => {
+  const template =
+    TEMPLATE_DEFINITIONS.find((entry) => entry.id === templateId) ?? TEMPLATE_DEFINITIONS[0];
+  return template.sections.map((section, sectionIndex) => ({
+    id: `template-${templateId}-section-${sectionIndex}`,
+    title: section.title,
+    order: sectionIndex,
+    blocks: section.blocks.map((blockType, blockIndex) =>
+      (() => {
+        const blockId = `template-${templateId}-section-${sectionIndex}-block-${blockIndex}`;
+        if (blockType === 'text') return createTemplateTextBlock(blockId);
+        if (blockType === 'spreadsheet') return createTemplateSpreadsheetBlock(blockId);
+        if (blockType === 'derived_table') return createTemplateDerivedBlock(blockId);
+        if (blockType === 'chart') return createTemplateChartBlock(blockId);
+        return { id: blockId, type: blockType };
+      })(),
+    ),
+  }));
+};
+
 const SCROLL_IDLE_MS = 320;
 const DEV_EXPORT_DEBUG = false;
 
@@ -279,24 +412,15 @@ interface CanvasEditorProps {
   ) => void;
   onPresentationMapChange?: (source: PresentationPreviewSource) => void;
   onGuidanceChange?: (guidance: GuidanceHint[]) => void;
-  audienceVariant?: AudienceVariant;
+  audienceVariant?: AudienceVariant;
   onToolbarStateChange?: (state: UndoRedoState) => void;
+  initialTemplateId?: TemplateId | null;
+  initialTemplateDocumentId?: string | null;
+  onInitialTemplateApplied?: () => void;
+  isDataDropMode?: boolean;
 }
 
-const createDefaultSections = (): CanvasSection[] => [
-  {
-    id: 'canvas-section-default',
-    title: 'Section 1',
-    order: 1,
-    blocks: [
-      {
-        id: 'block-text-default',
-        type: 'text',
-        content: '',
-      },
-    ],
-  },
-];
+const createDefaultSections = (): CanvasSection[] => createTemplateSections('blank');
 
 type RangeBounds = {
   startRow: number;
@@ -667,6 +791,7 @@ type CanvasAction =
   | { type: 'UPDATE_BLOCK'; sectionId: string; blockId: string; block: BaseBlock }
   | { type: 'MARK_DERIVED_TABLES_STALE_BY_ID'; blocks: { sectionId: string; blockId: string }[] }
   | { type: 'ADD_BLOCK_ASSERTION'; sectionId: string; blockId: string; assertion: Assertion }
+  | { type: 'SET_SECTIONS'; sections: CanvasSection[] }
   | { type: 'UNDO' }
   | { type: 'REDO' };
 
@@ -834,6 +959,10 @@ const canvasReducer = (
         future: rest,
       };
     }
+    case 'SET_SECTIONS':
+      return pushPresent(state, {
+        sections: action.sections,
+      });
     default:
       return state;
   }
@@ -849,6 +978,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   onGuidanceChange = () => {},
   audienceVariant = DEFAULT_AUDIENCE_VARIANT,
   onToolbarStateChange = () => {},
+  initialTemplateId = null,
+  initialTemplateDocumentId = null,
+  onInitialTemplateApplied,
+  isDataDropMode = false,
 }) => {
   void canvasDocument;
   void projectId;
@@ -866,6 +999,147 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     createInitialHistory(),
   );
   const canvasState = history.present;
+  const emptyDataDropState = isDataDropMode && canvasState.sections.length === 0;
+  const templateAppliedRef = useRef<{ docId: string | null; templateId: TemplateId | null }>({
+    docId: null,
+    templateId: null,
+  });
+  const generateBlockId = useCallback(
+    () => `block-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    [],
+  );
+  const instantiateTemplateBlock = useCallback(
+    (templateId: TemplateId, blockType: BlockType): BaseBlock | null => {
+      const blockId = generateBlockId();
+      switch (blockType) {
+        case 'text':
+          return {
+            id: blockId,
+            type: 'text',
+            content: '',
+          };
+        case 'spreadsheet':
+          if (!hasDataStore) return null;
+          const tableData = createTableData(
+            `Template_${templateId}_${blockId}`,
+            6,
+            5,
+          );
+          return {
+            id: blockId,
+            type: 'spreadsheet',
+            tableId: tableData.id,
+          } as SpreadsheetViewBlock;
+        case 'derived_table':
+          return createDerivedTableBlock({
+            blockId,
+            tableId: '',
+            range: '',
+            columnNames: [],
+            values: [],
+            intent: DEFAULT_DERIVED_TABLE_INTENT,
+            originalIntent: DEFAULT_DERIVED_TABLE_INTENT,
+            hasData: false,
+            logic: {
+              selectedColumns: [],
+              filters: [],
+              groupBy: [],
+              aggregations: [],
+              renames: {},
+              sortBy: [],
+            },
+            schema: [],
+            sources: [],
+          });
+        case 'chart':
+          return {
+            id: blockId,
+            type: 'chart',
+            sourceTableId: '',
+          };
+        case 'insight':
+          return {
+            id: blockId,
+            type: 'insight',
+            sourceBlockId: '',
+            sourceType: null,
+          };
+        default:
+          return null;
+      }
+    },
+    [
+      createDerivedTableBlock,
+      createTableData,
+      generateBlockId,
+      hasDataStore,
+    ],
+  );
+  const buildTemplateSections = useCallback(
+    (templateId: TemplateId): CanvasSection[] => {
+      const template =
+        TEMPLATE_DEFINITIONS.find((entry) => entry.id === templateId) ??
+        TEMPLATE_DEFINITIONS[0];
+      return template.sections.map((section, index) => {
+        const blocks = section.blocks
+          .map((blockType) => instantiateTemplateBlock(templateId, blockType))
+          .filter((block): block is BaseBlock => Boolean(block));
+        return {
+          id: `template-${templateId}-section-${index}-${Date.now()}`,
+          title: section.title,
+          order: index,
+          blocks,
+        };
+      });
+    },
+    [instantiateTemplateBlock],
+  );
+  const applyTemplateScaffold = useCallback(
+    (templateId: TemplateId) => {
+      if (!hasDataStore) return;
+      const sections = buildTemplateSections(templateId);
+      dispatch({
+        type: 'SET_SECTIONS',
+        sections,
+      });
+    },
+    [buildTemplateSections, dispatch, hasDataStore],
+  );
+
+  useEffect(() => {
+    if (
+      !canvasDocument?.id ||
+      !initialTemplateId ||
+      initialTemplateDocumentId !== canvasDocument.id
+    ) {
+      return;
+    }
+    if (
+      templateAppliedRef.current.docId === canvasDocument.id &&
+      templateAppliedRef.current.templateId === initialTemplateId
+    ) {
+      return;
+    }
+    applyTemplateScaffold(initialTemplateId);
+    templateAppliedRef.current = {
+      docId: canvasDocument.id,
+      templateId: initialTemplateId,
+    };
+    onInitialTemplateApplied?.();
+  }, [
+    applyTemplateScaffold,
+    canvasDocument?.id,
+    initialTemplateDocumentId,
+    initialTemplateId,
+    onInitialTemplateApplied,
+  ]);
+
+  useEffect(() => {
+    if (!isDataDropMode) return;
+    if (canvasState.sections.length > 0) {
+      dispatch({ type: 'SET_SECTIONS', sections: [] });
+    }
+  }, [canvasState.sections.length, dispatch, isDataDropMode]);
   const [activeAddMenuSectionId, setActiveAddMenuSectionId] = useState<string | null>(null);
   const selectedCells = useSpreadsheetStore((s) => s.selectedCells);
   const activeCell = useSpreadsheetStore((s) => s.activeCell);
@@ -897,6 +1171,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const presentationMapRef = useRef<PresentationMap | null>(null);
   const textHydrationSignaturesRef = useRef<Record<string, string>>({});
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
+  const dataDropInputRef = useRef<HTMLInputElement | null>(null);
   const [activeSourceMeta, setActiveSourceMeta] = useState<{
     sourceId: string;
     schemaVersionId?: string;
@@ -912,6 +1187,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   );
   const getTable = useDataStoreStore((s) => s.getTable);
   const tableLookup = useCallback((tableId: string) => getTable(tableId), [getTable]);
+
+  const handleBrowseDataDrop = useCallback(() => {
+    dataDropInputRef.current?.click();
+  }, []);
 
   const hydrateTextRegistry = useCallback(
     (state: CanvasState) => {
@@ -1347,11 +1626,6 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const handleTitleChange = (sectionId: string, title: string) => {
     dispatch({ type: 'UPDATE_SECTION_TITLE', sectionId, title });
   };
-
-  const generateBlockId = useCallback(
-    () => `block-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    [],
-  );
 
   const findCanvasSectionForBlock = useCallback(
     (blockId: string | null) => {
@@ -2031,7 +2305,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         style={{
           width: '100%',
           minHeight: 0,
-          padding: '12px 16px 8px',
+          padding: '32px 0 48px',
           display: 'flex',
           flexDirection: 'column',
           gap: '16px',
@@ -2039,50 +2313,78 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           overflowY: 'auto',
           overflowX: 'hidden',
           flex: 1,
+          alignItems: 'center',
+          background: '#ffffff',
         }}
       >
-      <CanvasSectionRenderer
-        sections={canvasState.sections}
-        onTitleChange={handleTitleChange}
-        onRequestAddBlock={handleAddBlockRequest}
-        activeAddMenuSectionId={activeAddMenuSectionId}
-        onBlockTypeSelect={handleBlockTypeSelect}
-        onDeleteBlock={handleDeleteBlock}
-        onReorderBlock={handleReorderBlock}
-        onTextContextChange={handleTextContextChange}
-        onTextActionRegister={handleTextActionRegister}
-        onTextBlockContentChange={handleTextBlockContentChange}
-        onTextMarkAssertion={handleMarkTextAssertion}
-        onBlockPointerDown={handleBlockPointerDown}
-        onBlockFocus={handleBlockFocus}
-        onBlockFocusIn={handleBlockFocusIn}
-        focusedBlockId={focusedBlockId}
-        onBlockRequestRegenerate={handleDerivedTableRegenerate}
-        onInsightUpdate={handleInsightUpdate}
-        onChartUpdate={handleChartUpdate}
-        onSpreadsheetInsertSource={handleSpreadsheetInsertSource}
-        onCanvasPointerDown={handleCanvasBackgroundPointerDown}
-        onDerivedTableSourceNavigate={handleDerivedTableSourceNavigate}
-        variantMode={variantMode}
-      />
+      {emptyDataDropState ? (
+        <div className="canvas-data-drop-shell">
+          <div className="canvas-data-drop-zone">
+            <p className="canvas-data-drop-title">Drop your data to begin</p>
+            <p className="canvas-data-drop-subtitle">Excel or CSV files</p>
+            <div className="canvas-data-drop-actions">
+              <button type="button" onClick={handleBrowseDataDrop}>
+                Browse files
+              </button>
+              <input
+                ref={dataDropInputRef}
+                type="file"
+                accept=".csv,.xlsx,.xls"
+                style={{ display: 'none' }}
+                onChange={(event) => {
+                  event.target.value = '';
+                }}
+              />
+            </div>
+            <p className="canvas-data-drop-footnote">File parsing and section generation will arrive later.</p>
+          </div>
+        </div>
+      ) : (
+        <div className="canvas-content-column">
+          <CanvasSectionRenderer
+            sections={canvasState.sections}
+            onTitleChange={handleTitleChange}
+            onRequestAddBlock={handleAddBlockRequest}
+            activeAddMenuSectionId={activeAddMenuSectionId}
+            onBlockTypeSelect={handleBlockTypeSelect}
+            onDeleteBlock={handleDeleteBlock}
+            onReorderBlock={handleReorderBlock}
+            onTextContextChange={handleTextContextChange}
+            onTextActionRegister={handleTextActionRegister}
+            onTextBlockContentChange={handleTextBlockContentChange}
+            onTextMarkAssertion={handleMarkTextAssertion}
+            onBlockPointerDown={handleBlockPointerDown}
+            onBlockFocus={handleBlockFocus}
+            onBlockFocusIn={handleBlockFocusIn}
+            focusedBlockId={focusedBlockId}
+            onBlockRequestRegenerate={handleDerivedTableRegenerate}
+            onInsightUpdate={handleInsightUpdate}
+            onChartUpdate={handleChartUpdate}
+            onSpreadsheetInsertSource={handleSpreadsheetInsertSource}
+            onCanvasPointerDown={handleCanvasBackgroundPointerDown}
+            onDerivedTableSourceNavigate={handleDerivedTableSourceNavigate}
+            variantMode={variantMode}
+          />
 
-      <button
-        type="button"
-        onClick={handleAddSection}
-        style={{
-          alignSelf: 'flex-start',
-          padding: '8px 16px',
-          borderRadius: '999px',
-          border: '1px solid #d1d5db',
-          background: 'transparent',
-          color: '#1d4ed8',
-          fontWeight: 600,
-          cursor: 'pointer',
-          letterSpacing: '0.02em',
-        }}
-      >
-        + Add section
-      </button>
+          <button
+            type="button"
+            onClick={handleAddSection}
+            style={{
+              alignSelf: 'flex-start',
+              padding: '8px 16px',
+              borderRadius: '999px',
+              border: '1px solid #d1d5db',
+              background: 'transparent',
+              color: '#1d4ed8',
+              fontWeight: 600,
+              cursor: 'pointer',
+              letterSpacing: '0.02em',
+            }}
+          >
+            + Add section
+          </button>
+        </div>
+      )}
 
       {hasSpreadsheetContext && (
       <QuantumSelectionPalette

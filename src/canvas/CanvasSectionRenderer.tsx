@@ -533,6 +533,7 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
                         key={block.id}
                         className={`qs-block-shell ${isFocused ? 'is-focused' : 'is-unfocused'}`}
                         data-block-id={block.id}
+                        data-block-type={block.type}
                         data-focused={isFocused ? 'true' : 'false'}
                       >
                 <BlockItem

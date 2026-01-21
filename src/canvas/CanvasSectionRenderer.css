@@ -6,6 +6,14 @@
   margin-top: 4px;
 }
 
+.canvas-content-column {
+  width: min(760px, 100%);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
 .canvas-editor-shell[data-variant-mode="executive"] .canvas-section-list {
   gap: 14px;
 }
@@ -17,8 +25,8 @@
 .canvas-section {
   width: 100%;
   /* Keep section spacing quiet so the canvas reads like a continuous document. */
-  padding: 14px 0 20px;
-  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+  padding: 16px 0 20px;
+  border-bottom: none;
 }
 
 .canvas-editor-shell[data-variant-mode="executive"] .canvas-section {
@@ -104,6 +112,15 @@
   pointer-events: none;
   transition: opacity 180ms ease;
   z-index: 3;
+}
+
+.qs-block-shell[data-block-type="text"] .canvas-block {
+  padding-right: 56px;
+}
+
+.qs-block-shell[data-block-type="text"] .canvas-block-action-rail {
+  right: -46px;
+  top: 8px;
 }
 
 .canvas-block:hover .canvas-block-action-rail,
@@ -357,6 +374,88 @@
   background: rgba(15, 23, 42, 0.035);
   box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.08);
 }
+
+.qs-block-shell[data-block-type="text"]:not(.traceability-highlight) .canvas-block-content {
+  background: transparent;
+  box-shadow: none;
+}
+
+.qs-block-shell[data-block-type="text"]:not(.traceability-highlight):not(.is-focused) .canvas-block-content {
+  background: transparent;
+}
+
+.qs-block-shell[data-block-type="text"]:not(.traceability-highlight).is-focused .canvas-block-content {
+  box-shadow: none;
+}
+
+.qs-block-shell[data-block-type="text"] .canvas-block:hover .canvas-block-content {
+  background: transparent;
+}
+
+.qs-block-shell[data-block-type="text"] .canvas-block-content {
+  overflow-x: hidden;
+  min-height: 14em;
+  height: auto;
+  padding-top: 14px;
+  padding-bottom: 14px;
+  flex: none;
+  display: block;
+  gap: 0;
+}
+
+.qs-block-shell[data-block-type="text"],
+.qs-block-shell[data-block-type="text"] .canvas-block,
+.qs-block-shell[data-block-type="text"] .canvas-block-content {
+  align-items: flex-start;
+}
+
+.qs-block-shell[data-block-type="text"] .editor-page {
+  background: transparent;
+  box-shadow: none;
+  border: none;
+  padding: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  display: contents;
+}
+
+.qs-block-shell[data-block-type="text"] .editor-content-wrapper {
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  margin: 0;
+  box-sizing: border-box;
+}
+
+.qs-block-shell[data-block-type="text"] {
+  align-self: flex-start;
+}
+
+.qs-block-shell[data-block-type="text"] .ProseMirror {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+  text-align: left;
+  line-break: auto;
+}
+
+.qs-block-shell[data-block-type="text"] .ProseMirror {
+  min-height: unset;
+  height: auto;
+  align-self: flex-start;
+}
+
+
+.qs-block-shell[data-block-type="text"] .ProseMirror,
+.qs-block-shell[data-block-type="text"] .ProseMirror * {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif !important;
+}
+
 
 .canvas-block-placeholder {
   display: flex;
