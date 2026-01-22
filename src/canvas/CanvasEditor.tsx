@@ -51,10 +51,13 @@ import type {
   InsightBlock,
   SpreadsheetViewBlock,
   TextBlock,
+  TextNormalizationReceipt,
 } from './blockTypes';
+import type { NormalizationResult } from '../utils/textStructureNormalizer';
 import type { Assertion } from '../truth/assertions';
 import { TextContext } from './textContext';
 import { TextActionHandler, TextPreviewPayload } from '../ai/previewTypes';
+import TextStructureNormalizationModal from '../components/Editor/TextStructureNormalizationModal';
 import {
   getCanvasGuidance,
   type GuidanceContext,
@@ -276,7 +279,14 @@ const createTemplateTextBlock = (id: string): TextBlock => ({
   id,
   type: 'text',
   content: '',
+  normalizationReceipts: [],
 });
+
+type NormalizationRequest = {
+  blockId: string;
+  originalHtml: string;
+  originalText: string;
+};
 
 const createTemplateSpreadsheetBlock = (id: string): SpreadsheetViewBlock => ({
   id,
@@ -999,6 +1009,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     createInitialHistory(),
   );
   const canvasState = history.present;
+  const [normalizationRequest, setNormalizationRequest] = useState<NormalizationRequest | null>(null);
   const emptyDataDropState = isDataDropMode && canvasState.sections.length === 0;
   const templateAppliedRef = useRef<{ docId: string | null; templateId: TemplateId | null }>({
     docId: null,
@@ -1653,14 +1664,63 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       if (!block || block.type !== 'text') return;
       const textBlock = block as TextBlock;
       if (textBlock.content === content) return;
+        dispatch({
+          type: 'UPDATE_BLOCK',
+          sectionId: location.sectionId,
+          blockId,
+          block: {
+            ...textBlock,
+            content,
+          },
+        });
+      },
+      [canvasState.sections, dispatch, findCanvasSectionForBlock],
+    );
+
+  const handleRequestNormalizeStructure = useCallback(
+    (blockId: string) => {
+      const location = findCanvasSectionForBlock(blockId);
+      if (!location) return;
+      const section = canvasState.sections.find(
+        (item) => item.id === location.sectionId,
+      );
+      if (!section) return;
+      const block = section.blocks.find((item) => item.id === blockId);
+      if (!block || block.type !== 'text') return;
+      const textBlock = block as TextBlock;
+      setNormalizationRequest({
+        blockId,
+        originalHtml: textBlock.content ?? '',
+        originalText: convertHtmlToPlainText(textBlock.content ?? ''),
+      });
+    },
+    [canvasState.sections, convertHtmlToPlainText, findCanvasSectionForBlock],
+  );
+
+  const handleTextBlockStructureNormalized = useCallback(
+    (
+      blockId: string,
+      normalizedResult: NormalizationResult,
+      receipt: TextNormalizationReceipt,
+    ) => {
+      const location = findCanvasSectionForBlock(blockId);
+      if (!location) return;
+      const section = canvasState.sections.find(
+        (item) => item.id === location.sectionId,
+      );
+      if (!section) return;
+      const block = section.blocks.find((item) => item.id === blockId);
+      if (!block || block.type !== 'text') return;
+      const textBlock = block as TextBlock;
       dispatch({
         type: 'UPDATE_BLOCK',
         sectionId: location.sectionId,
         blockId,
-        block: {
-          ...textBlock,
-          content,
-        },
+          block: {
+            ...textBlock,
+            content: normalizedResult.html,
+            normalizationReceipts: [...(textBlock.normalizationReceipts ?? []), receipt],
+          },
       });
     },
     [canvasState.sections, dispatch, findCanvasSectionForBlock],
@@ -2354,6 +2414,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             onTextBlockContentChange={handleTextBlockContentChange}
             onTextMarkAssertion={handleMarkTextAssertion}
             onBlockPointerDown={handleBlockPointerDown}
+            onRequestNormalizeStructure={handleRequestNormalizeStructure}
             onBlockFocus={handleBlockFocus}
             onBlockFocusIn={handleBlockFocusIn}
             focusedBlockId={focusedBlockId}
@@ -2383,6 +2444,25 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           >
             + Add section
           </button>
+          {normalizationRequest ? (
+            <TextStructureNormalizationModal
+              open
+              blockId={normalizationRequest.blockId}
+              originalHtml={normalizationRequest.originalHtml}
+              originalText={normalizationRequest.originalText}
+              onCancel={() => setNormalizationRequest(null)}
+              onApply={(normalizedResult, receipt) => {
+                const request = normalizationRequest;
+                if (!request) return;
+                handleTextBlockStructureNormalized(
+                  request.blockId,
+                  normalizedResult,
+                  receipt,
+                );
+                setNormalizationRequest(null);
+              }}
+            />
+          ) : null}
         </div>
       )}
 

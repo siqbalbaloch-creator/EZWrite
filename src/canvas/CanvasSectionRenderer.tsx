@@ -31,6 +31,7 @@ import type {
   ChartBlock,
   DerivedTableBlock,
   InsightBlock,
+  TextBlock,
 } from './blockTypes';
 import {
   DEFAULT_AUDIENCE_VARIANT,
@@ -38,7 +39,7 @@ import {
 } from './audienceVariants';
 import { TextContext } from './textContext';
 import { TextActionHandler } from '../ai/previewTypes';
-import { GripVertical, Trash2 } from 'lucide-react';
+import { GripVertical, Trash2, Layers } from 'lucide-react';
 const BLOCK_TYPE_OPTIONS: BlockType[] = [
   'text',
   'spreadsheet',
@@ -91,6 +92,7 @@ interface CanvasSectionRendererProps {
   onBlockFocusIn?: (blockId: string) => void;
   onCanvasPointerDown?: () => void;
   focusedBlockId: string | null;
+  onRequestNormalizeStructure?: (blockId: string) => void;
   variantMode?: AudienceVariant;
   onDerivedTableTitleChange?: (
     sectionId: string,
@@ -145,6 +147,7 @@ interface BlockItemProps {
     blockId: string,
     sourceBlockId: string,
   ) => void;
+  onRequestNormalizeStructure?: (blockId: string) => void;
 }
 
 const BlockItem: React.FC<BlockItemProps> = ({
@@ -168,6 +171,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
   onDerivedTableComputeFingerprint,
   onDerivedTableTitleChange,
   onDerivedTableSourceNavigate,
+  onRequestNormalizeStructure,
 }) => {
   const {
     attributes,
@@ -180,6 +184,11 @@ const BlockItem: React.FC<BlockItemProps> = ({
   const [confirmationStyle, setConfirmationStyle] = useState<CSSProperties | null>(null);
   const removeButtonRef = useRef<HTMLButtonElement | null>(null);
   const portalHostRef = useRef<HTMLElement | null>(null);
+  const isTextBlock = block.type === 'text';
+  const normalizedTextValue = isTextBlock
+    ? ((block as TextBlock).content ?? '').replace(/<[^>]+>/g, '')
+    : '';
+  const isNormalizeDisabled = !normalizedTextValue.trim();
 
   useEffect(() => {
     if (typeof document === 'undefined') return undefined;
@@ -229,23 +238,43 @@ const BlockItem: React.FC<BlockItemProps> = ({
       }}
     >
       {showControls ? (
-        <div className="canvas-block-action-rail">
-          <button
-            type="button"
-            className="canvas-block-handle"
-            {...attributes}
-            {...listeners}
-            aria-label="Drag block"
-          >
-            <GripVertical size={18} />
-          </button>
-          <div className="canvas-block-delete-wrapper">
+          <div className="canvas-block-action-rail">
             <button
               type="button"
-              ref={removeButtonRef}
+              className="canvas-block-handle"
+              {...attributes}
+              {...listeners}
+              aria-label="Drag block"
+              data-tooltip="Reorder block"
+              data-tooltip-delay="300"
+            >
+              <GripVertical size={18} />
+            </button>
+            {isTextBlock ? (
+              <button
+                type="button"
+                className="canvas-block-normalize-btn"
+                aria-label="Normalize structure"
+                disabled={isNormalizeDisabled}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onRequestNormalizeStructure?.(block.id);
+                }}
+                data-tooltip="Normalize structure"
+                data-tooltip-delay="300"
+              >
+                <Layers size={16} />
+              </button>
+            ) : null}
+            <div className="canvas-block-delete-wrapper">
+              <button
+                type="button"
+                ref={removeButtonRef}
               className="canvas-block-remove-btn"
               aria-label="Remove block"
               onClick={showConfirmation}
+              data-tooltip="Delete block"
+              data-tooltip-delay="300"
             >
               <Trash2 size={18} />
             </button>
@@ -257,6 +286,8 @@ const BlockItem: React.FC<BlockItemProps> = ({
             onTextContextChange,
             onTextActionRegister,
             onTextBlockContentChange,
+            onTextStructureNormalized: (normalizedHtml, receipt) =>
+              onTextStructureNormalized?.(block.id, normalizedHtml, receipt),
             onTextMarkAssertion: (payload) =>
               onTextMarkAssertion?.(block.id, payload),
             onBlockRequestDelete: (blockId) => onDeleteBlock?.(sectionId, blockId),
@@ -332,6 +363,7 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
   onDerivedTableTitleChange,
   onDerivedTableSourceNavigate,
   onDerivedTableComputeFingerprint,
+  onRequestNormalizeStructure,
   variantMode = DEFAULT_AUDIENCE_VARIANT,
 }) => {
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -557,6 +589,7 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
                   onDerivedTableComputeFingerprint={onDerivedTableComputeFingerprint}
                   onDerivedTableTitleChange={onDerivedTableTitleChange}
                   onDerivedTableSourceNavigate={onDerivedTableSourceNavigate}
+                  onRequestNormalizeStructure={onRequestNormalizeStructure}
                 />
                       </div>
                     );

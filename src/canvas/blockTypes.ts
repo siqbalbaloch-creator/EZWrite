@@ -1,6 +1,7 @@
 import type { TextActionHandler } from '../ai/previewTypes';
 import type { Assertion } from '../truth/assertions';
 import type { TextContext } from './textContext';
+import type { HeadingLevel, ListSegment } from '../utils/textStructureNormalizer';
 
 export const DEFAULT_DERIVED_TABLE_INTENT =
   'Summarize the selected data into a clean table.';
@@ -21,6 +22,28 @@ export interface TextBlock extends BaseBlock {
   type: 'text';
   content: string;
   assertions?: Assertion[];
+  normalizationReceipts?: TextNormalizationReceipt[];
+}
+
+export type StructureProposalDecision = 'accept' | 'reject' | 'downgrade';
+
+export interface TextNormalizationReceipt {
+  id: string;
+  timestamp: number;
+  userId: string;
+  blockId: string;
+  action: 'Structure normalization (user-approved)';
+  proposalDecision: StructureProposalDecision;
+  headingDepth?: HeadingLevel;
+  rulesApplied: string[];
+  headingApplications: Array<{
+    lineIndex: number;
+    level: HeadingLevel;
+    text: string;
+  }>;
+  listSegments: ListSegment[];
+  hashBefore: string;
+  hashAfter: string;
 }
 
 export interface ChartBlock extends BaseBlock {
@@ -158,6 +181,7 @@ export type BlockRendererOptions = {
   onTextActionRegister?: (blockId: string, handler: TextActionHandler | null) => void;
   onTextBlockContentChange?: (blockId: string, content: string) => void;
   onBlockRequestDelete?: (blockId: string) => void;
+  onRequestNormalizeStructure?: (blockId: string) => void;
   onBlockRequestRegenerate?: (blockId: string, intent?: string) => void;
   onInsightUpdate?: (
     blockId: string,

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Editor } from '@tiptap/react';
 import {
   AlignCenter,
@@ -104,7 +104,6 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
   onMarkAssertion,
 }) => {
   const controller = useContextActionPaletteController();
-
   const selectionRangeRef = useRef<{ from: number; to: number } | null>(null);
 
   const runWithSelection = useCallback(
@@ -274,7 +273,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
       icon: <Flag size={16} />,
       onClick: handleMarkAssertion,
     },
-  ], [handleFormat, handleMarkAssertion]);
+  ], [controller, handleFormat, handleMarkAssertion]);
 
   const textPaletteOverflowActions = useMemo<ContextActionItem[]>(() => {
     const fontActions: ContextActionItem[] = [

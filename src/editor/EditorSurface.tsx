@@ -15,6 +15,7 @@ import {
   registerTextContent,
 } from '../Services/presentationContentRegistry';
 import type { Assertion } from '../truth/assertions';
+import { sanitizeUnsafeImages } from '../utils/unsafeImageSanitizer';
 
 interface EditorSurfaceProps {
   blockId?: string;
@@ -43,7 +44,8 @@ export const EditorSurface: React.FC<EditorSurfaceProps> = ({
   const { getActiveDocument, updateDocument } = useEditorStore();
   const activeDoc = getActiveDocument();
   const isContentControlled = content !== undefined;
-  const resolvedContent = isContentControlled ? content : activeDoc?.content || '';
+  const baseContent = isContentControlled ? content : activeDoc?.content || '';
+  const resolvedContent = sanitizeUnsafeImages(baseContent);
   const editor = useEditor({
     extensions: editorExtensions,
     content: resolvedContent,
@@ -84,13 +86,16 @@ export const EditorSurface: React.FC<EditorSurfaceProps> = ({
     if (!editor) return;
     if (isContentControlled) {
       if (content !== editor.getHTML()) {
-        editor.commands.setContent(content || '', false);
+        editor.commands.setContent(sanitizeUnsafeImages(content || ''), false);
       }
       registerPlainText();
       return;
     }
     if (activeDoc && activeDoc.content !== editor.getHTML()) {
-      editor.commands.setContent(activeDoc.content || '', false);
+      editor.commands.setContent(
+        sanitizeUnsafeImages(activeDoc.content || ''),
+        false,
+      );
     }
   }, [activeDoc?.content, content, editor, isContentControlled, registerPlainText]);
 
