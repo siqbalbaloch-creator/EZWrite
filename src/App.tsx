@@ -27,6 +27,14 @@ import {
   type PresentationPreviewSource,
   type PresentationTone,
 } from './Services/presentationPreviewState';
+import { buildPresentationExportModel } from './Services/presentationExportModel';
+import { buildPresentationPptxBuffer } from './Services/presentationPptxExporter';
+import {
+  resolveChartBlock,
+  resolveDerivedTableSourceRange,
+  resolveInsightBlock,
+  resolveSpreadsheetPlainText,
+} from './Services/presentationContentRegistry';
 import {
   DEFAULT_AUDIENCE_VARIANT,
   type AudienceVariant,
@@ -66,7 +74,67 @@ const formatRelativeTime = (value: Date | string | number): string => {
   return target.toLocaleDateString();
 };
 
+declare global {
+  interface Window {
+    __TAURI__?: unknown;
+  }
+}
+
 const STATUS_LABELS = ['Draft', 'Needs attention', 'Locked'];
+
+const MIN_PRESENTATION_CONTENT_BLOCKS = 3;
+
+const sanitizeFileName = (value?: string) => {
+  const raw = (value ?? '').trim();
+  const cleaned = raw
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || 'Presentation';
+};
+
+const deliverPptxFile = async (
+  buffer: Uint8Array,
+  baseName: string,
+): Promise<string | 'web' | null> => {
+  const fileName = baseName.endsWith('.pptx') ? baseName : `${baseName}.pptx`;
+  const isTauri = typeof window !== 'undefined' && Boolean((window as Window).__TAURI__);
+  if (isTauri) {
+    try {
+      const { save } = await import('@tauri-apps/plugin-dialog');
+      const { writeFile } = await import('@tauri-apps/plugin-fs');
+      const filePath = await save({
+        filters: [{ name: 'PowerPoint', extensions: ['pptx'] }],
+        defaultPath: fileName,
+      });
+      if (!filePath) {
+        return null;
+      }
+      await writeFile(filePath, buffer);
+      return filePath;
+    } catch (error) {
+      console.error('[PresentationExport] tauri save failed', error);
+      throw error;
+    }
+  }
+
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  try {
+    link.click();
+  } finally {
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+  return 'web';
+};
 
 function App() {
   const addDocument = useEditorStore((state) => state.addDocument);
@@ -316,6 +384,8 @@ function App() {
   );
 
   const presentationEligibility = getPresentationPreviewEligibility(presentationSource);
+  const presentationSuggestionEligible =
+    presentationSource?.map.slides.length >= MIN_PRESENTATION_CONTENT_BLOCKS;
   const presentationPreviewRevisionKey = buildPresentationPreviewRevisionKey(
     presentationSource,
     presentationPreviewKey,
@@ -325,12 +395,90 @@ function App() {
     : 0;
 
   const handlePresentationExport = useCallback(async () => {
-    setExportStatus({
-      kind: 'error',
-      message:
-        'Export and sharing are unavailable until Review & Lock and Integrity Clearance are implemented.',
+    if (!presentationSource) {
+      setExportStatus({
+        kind: 'error',
+        message: 'No presentation source available.',
+      });
+      return;
+    }
+    if (!hasPresentationIntent) {
+      setExportStatus({
+        kind: 'error',
+        message: 'Generate or open the presentation preview before exporting.',
+      });
+      return;
+    }
+    const slideDiagnostics = presentationSource.map.slides.map((slide) => {
+      const blockId = slide.sourceBlockIds?.[0] ?? '';
+      let sourceKind = 'unknown';
+      if (blockId) {
+        if (resolveDerivedTableSourceRange(blockId) !== null) {
+          sourceKind = 'derived';
+        } else if (resolveSpreadsheetPlainText(blockId).trim()) {
+          sourceKind = 'inserted-source';
+        } else if (resolveChartBlock(blockId)) {
+          sourceKind = 'chart';
+        } else if (resolveInsightBlock(blockId)) {
+          sourceKind = 'insight';
+        }
+      }
+      return {
+        slideId: slide.slideId,
+        slideType: slide.slideType,
+        sourceKind,
+      };
     });
+    console.info('[PresentationExport] slides', slideDiagnostics);
+    const contentResolver = buildCondensedContentResolver(presentationSource);
+    try {
+      const exportModel = buildPresentationExportModel({
+        presentationId: activeDoc?.id ?? 'canvas',
+        tone: presentationTone,
+        source: presentationSource,
+        removedSlideIds,
+        contentResolver,
+      });
+      const buffer = await buildPresentationPptxBuffer(exportModel);
+      const fileNameBase = sanitizeFileName(activeDoc?.title);
+      const deliveryResult = await deliverPptxFile(buffer, fileNameBase);
+      if (!deliveryResult) {
+        setExportStatus({
+          kind: 'error',
+          message: 'PowerPoint export was canceled.',
+        });
+        return;
+      }
+      const successMessage =
+        deliveryResult === 'web'
+          ? 'PowerPoint download triggered.'
+          : `PowerPoint saved to ${deliveryResult}.`;
+      setExportStatus({
+        kind: 'success',
+        message: successMessage,
+      });
+    } catch (error) {
+      console.error('[PresentationExport]', error);
+      setExportStatus({
+        kind: 'error',
+        message:
+          error instanceof Error
+            ? `PowerPoint export failed: ${error.message}`
+            : 'PowerPoint export failed.',
+      });
+    }
   }, [
+    activeDoc?.id,
+    activeDoc?.title,
+    buildCondensedContentResolver,
+    hasPresentationIntent,
+    presentationSource,
+    presentationTone,
+    removedSlideIds,
+    resolveChartBlock,
+    resolveDerivedTableSourceRange,
+    resolveInsightBlock,
+    resolveSpreadsheetPlainText,
     setExportStatus,
   ]);
 
@@ -565,10 +713,10 @@ function App() {
   }, [hasPresentationIntent, presentationSource]);
 
   useEffect(() => {
-    if (!presentationEligibility.isEligible && presentationPreviewOpen) {
+    if (!presentationSuggestionEligible && presentationPreviewOpen) {
       resetPresentationPreviewState();
     }
-  }, [presentationEligibility.isEligible, presentationPreviewOpen, resetPresentationPreviewState]);
+  }, [presentationSuggestionEligible, presentationPreviewOpen, resetPresentationPreviewState]);
 
   const workspaceContent = (
     <div className="h-screen flex flex-col bg-white overflow-hidden">
@@ -586,7 +734,7 @@ function App() {
             presentationSuggestion={{
               isVisible:
                 activeDoc?.type === 'canvas' &&
-                presentationEligibility.isEligible &&
+                presentationSuggestionEligible &&
                 !presentationPreviewDismissed,
               isPreviewOpen: presentationPreviewOpen,
               onPreview: handlePresentationPreviewOpen,
@@ -618,9 +766,9 @@ function App() {
       </div>
 
       <TableOfContents />
-      {presentationPreviewOpen &&
+        {presentationPreviewOpen &&
         presentationSource &&
-        presentationEligibility.isEligible && (
+        presentationSuggestionEligible && (
           <PresentationPreviewPanel
             source={presentationSource}
             tone={presentationTone}

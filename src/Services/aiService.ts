@@ -249,6 +249,27 @@ ${content}
     }
   }
 
+  async runPrompt(
+    prompt: string,
+    temperature: number = 0.4,
+    maxTokens: number = 512,
+    modelName: ModelName = "gpt-4o-mini",
+  ): Promise<string> {
+    try {
+      const response = await client.chat.completions.create({
+        model: modelName,
+        messages: [{ role: "user", content: prompt }],
+        temperature,
+        max_tokens: maxTokens,
+      });
+
+      return response.choices[0]?.message?.content?.trim() ?? "";
+    } catch (error) {
+      console.error("AI prompt failed:", error);
+      throw error;
+    }
+  }
+
   // -------------------------------------------------------------------
   // 2) Execute command on document (no files)
   // -------------------------------------------------------------------

@@ -29,6 +29,7 @@ interface SpreadsheetCellProps {
   onPasteRange?: (rowIndex: number, colIndex: number, text: string) => void;
   rowIndex?: number;
   colIndex?: number;
+  definedColumnCount: number;
   isMergedHidden?: boolean;
   isMergeAnchor?: boolean;
   isHeaderRow?: boolean;
@@ -63,6 +64,7 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
     onPasteRange,
     rowIndex = 0,
     colIndex = 0,
+    definedColumnCount = 0,
     isMergedHidden = false,
     isMergeAnchor = false,
     isHeaderRow = false,
@@ -245,6 +247,31 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
           return;
         }
 
+        const arrowKeys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+        if (!isFormulaMode && !isFormulaTarget && arrowKeys.includes(e.key)) {
+          e.preventDefault();
+          e.stopPropagation();
+          let nextRow = rowIndex;
+          let nextCol = colIndex;
+          switch (e.key) {
+            case 'ArrowUp':
+              nextRow = rowIndex - 1;
+              break;
+            case 'ArrowDown':
+              nextRow = rowIndex + 1;
+              break;
+            case 'ArrowLeft':
+              nextCol = colIndex - 1;
+              break;
+            case 'ArrowRight':
+              nextCol = colIndex + 1;
+              break;
+          }
+          commit();
+          onCommitNavigate?.(nextRow, nextCol);
+          return;
+        }
+
         const isNavKey = ['Enter', 'Tab'].includes(e.key);
         if (!isNavKey) return;
         e.preventDefault();
@@ -252,18 +279,45 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
 
         let nextRow = rowIndex;
         let nextCol = colIndex;
-        switch (e.key) {
-          case 'Enter':
-            nextRow = rowIndex + (e.shiftKey ? -1 : 1);
-            break;
-          case 'Tab':
-            nextCol = colIndex + (e.shiftKey ? -1 : 1);
-            break;
+        if (e.key === 'Enter') {
+          if (e.shiftKey) {
+            nextRow = rowIndex - 1;
+          } else if (definedColumnCount > 0 && colIndex >= definedColumnCount - 1) {
+            nextRow = rowIndex + 1;
+            nextCol = 0;
+          } else {
+            nextRow = rowIndex + 1;
+          }
+        } else if (e.key === 'Tab') {
+          if (e.shiftKey) {
+            if (colIndex <= 0) {
+              nextRow = rowIndex - 1;
+              nextCol = Math.max(definedColumnCount - 1, 0);
+            } else {
+              nextCol = colIndex - 1;
+            }
+          } else if (definedColumnCount > 0 && colIndex >= definedColumnCount - 1) {
+            nextRow = rowIndex + 1;
+            nextCol = 0;
+          } else {
+            nextCol = colIndex + 1;
+          }
         }
         commit();
         onCommitNavigate?.(nextRow, nextCol);
       },
-      [colIndex, commit, isFormulaMode, isFormulaTarget, onCommitNavigate, onFormulaCancel, rowIndex, storeFormula, value],
+      [
+        colIndex,
+        commit,
+        definedColumnCount,
+        isFormulaMode,
+        isFormulaTarget,
+        onCommitNavigate,
+        onFormulaCancel,
+        rowIndex,
+        storeFormula,
+        value,
+      ],
     );
 
     const handlePaste = useCallback(

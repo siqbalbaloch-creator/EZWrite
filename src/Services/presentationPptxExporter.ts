@@ -5,6 +5,10 @@ import type {
   PresentationExportSlide,
   PresentationTone,
 } from './presentationExportModel';
+import {
+  formatTableModelAsPlainText,
+} from './presentationContentRegistry';
+import { TABLE_SAMPLE_ROW_LIMIT } from './presentationPreviewState';
 
 type ToneStyle = {
   scale: number;
@@ -126,6 +130,18 @@ const buildBodyText = (blocks: PresentationExportContentBlock[]) => {
         }
         break;
       }
+      case 'table': {
+        const tableText = formatTableModelAsPlainText({
+          kind: block.origin,
+          columns: block.columns,
+          rows: block.rows,
+          sourceRange: block.sourceRange,
+        });
+        if (hasVisibleText(tableText)) {
+          parts.push(tableText);
+        }
+        break;
+      }
       case 'chart':
         // Chart rendering is handled on chart slides; avoid inline placeholders in body text.
         break;
@@ -174,6 +190,11 @@ const addAppendixLabel = (slide: PptxGenJS.Slide, tone: ToneStyle) => {
     align: 'right',
     valign: 'middle',
   });
+};
+
+const formatTableCell = (value: string | number | boolean | null | undefined) => {
+  if (value === null || value === undefined) return '';
+  return String(value).trim();
 };
 
 const addBodyContent = (
@@ -452,6 +473,43 @@ const renderSlide = (
   exportSlide: PresentationExportSlide,
   tone: ToneStyle,
 ) => {
+  const tableBlock = exportSlide.contentBlocks.find(
+    (block): block is { kind: 'table' } & PresentationExportContentBlock =>
+      block.kind === 'table' && block.rows.length > 0,
+  );
+  if (tableBlock) {
+    const slide = pptx.addSlide();
+    slide.background = { color: COLORS.background };
+    addSlideTitle(slide, exportSlide.title, tone);
+    const columnCount = Math.max(tableBlock.columns.length, 1);
+    const tableRows = [
+      tableBlock.columns.map((column, index) =>
+        formatTableCell(column || `Column ${index + 1}`),
+      ),
+      ...tableBlock.rows.slice(0, TABLE_SAMPLE_ROW_LIMIT).map((row) =>
+        row.map((cell) => formatTableCell(cell)),
+      ),
+    ].filter((row) => row.some((cell) => cell.length > 0));
+    if (tableRows.length > 1) {
+      slide.addTable(tableRows, {
+        x: BODY_BOX.x,
+        y: BODY_START_Y,
+        w: BODY_BOX.w,
+        h: BODY_BOX.h,
+        colW: BODY_BOX.w / columnCount,
+        fontFace: FONT_FAMILY,
+        fontSize: scaled(11, tone),
+        color: COLORS.text,
+        fill: 'FFFFFF',
+        align: 'center',
+        valign: 'middle',
+        border: { type: 'solid', pt: 1, color: COLORS.border },
+        margin: 0.08,
+      });
+    }
+    applyNotes(slide, exportSlide.notes);
+    return;
+  }
   switch (exportSlide.slideType) {
     case 'title': {
       const slide = pptx.addSlide();

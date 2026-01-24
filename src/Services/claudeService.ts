@@ -390,14 +390,15 @@ ${documentContent}
   // -------------------------------------------------------------------
   // 2b) Execute a raw prompt (used for Insight generation)
   // -------------------------------------------------------------------
-  async runPrompt(prompt: string): Promise<string> {
+  async runPrompt(prompt: string, temperature: number = 0.4, maxTokens: number = 2000): Promise<string> {
     if (!client) {
       throw new Error('Claude API not configured');
     }
 
     const response = await client.messages.create({
       model: 'claude-sonnet-4-20250514',
-      max_tokens: 2000,
+      max_tokens: maxTokens,
+      ...(temperature !== undefined ? { temperature } : {}),
       messages: [{ role: 'user', content: prompt }],
     });
 

@@ -39,7 +39,7 @@ import {
 } from './audienceVariants';
 import { TextContext } from './textContext';
 import { TextActionHandler } from '../ai/previewTypes';
-import { GripVertical, Trash2, Layers } from 'lucide-react';
+import { GripVertical, Trash2, Layers, Download } from 'lucide-react';
 const BLOCK_TYPE_OPTIONS: BlockType[] = [
   'text',
   'spreadsheet',
@@ -78,7 +78,7 @@ interface CanvasSectionRendererProps {
     sectionId: string,
     blockId: string,
     sourceId: string,
-  ) => void;
+  ) => string | null;
   onReorderBlock?: (sectionId: string, from: number, to: number) => void;
   onTextContextChange?: (context: TextContext | null) => void;
   onTextActionRegister?: (blockId: string, handler: TextActionHandler | null) => void;
@@ -133,7 +133,7 @@ interface BlockItemProps {
     sectionId: string,
     blockId: string,
     sourceId: string,
-  ) => void;
+  ) => string | null;
   onBlockFocusIn?: (blockId: string) => void;
   showControls: boolean;
   onDerivedTableComputeFingerprint?: (blockId: string | null) => string | null;
@@ -185,6 +185,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
   const removeButtonRef = useRef<HTMLButtonElement | null>(null);
   const portalHostRef = useRef<HTMLElement | null>(null);
   const isTextBlock = block.type === 'text';
+  const isSpreadsheetBlock = block.type === 'spreadsheet';
   const normalizedTextValue = isTextBlock
     ? ((block as TextBlock).content ?? '').replace(/<[^>]+>/g, '')
     : '';
@@ -220,56 +221,63 @@ const BlockItem: React.FC<BlockItemProps> = ({
     setIsConfirming(true);
   };
 
+  const wrapperClassName = `canvas-block-shell${focusedBlockId === block.id ? ' is-focused' : ''}`;
   return (
-    <div
-      ref={setNodeRef}
-      style={{
-        transform: CSS.Transform.toString(transform),
-        transition,
-      }}
-      className={`canvas-block${focusedBlockId === block.id ? ' is-focused' : ''}`}
-      data-block-id={block.id}
-      onPointerDownCapture={() => onBlockPointerDown?.(block)}
-      onFocusCapture={() => onBlockFocusIn?.(block.id)}
-      onMouseLeave={() => setIsConfirming(false)}
-      onMouseDown={(e) => {
-        e.stopPropagation();
-        onRequestFocus(block.id);
-      }}
-    >
+    <div className={wrapperClassName}>
       {showControls ? (
-          <div className="canvas-block-action-rail">
+        <div className="canvas-block-action-rail">
+          <button
+            type="button"
+            className="canvas-block-handle"
+            {...attributes}
+            {...listeners}
+            aria-label="Drag block"
+            data-tooltip="Reorder block"
+            data-tooltip-delay="300"
+          >
+            <GripVertical size={18} />
+          </button>
+          {isSpreadsheetBlock && (
             <button
               type="button"
-              className="canvas-block-handle"
-              {...attributes}
-              {...listeners}
-              aria-label="Drag block"
-              data-tooltip="Reorder block"
+              className="canvas-block-import-btn"
+              aria-label="Import source"
+              data-tooltip="Import source"
+              data-tooltip-delay="300"
+              onClick={(event) => {
+                event.stopPropagation();
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(
+                    new CustomEvent('spreadsheet-block-import', {
+                      detail: { blockId: block.id },
+                    }),
+                  );
+                }
+              }}
+            >
+              <Download size={16} />
+            </button>
+          )}
+          {isTextBlock ? (
+            <button
+              type="button"
+              className="canvas-block-normalize-btn"
+              aria-label="Normalize structure"
+              disabled={isNormalizeDisabled}
+              onClick={(event) => {
+                event.stopPropagation();
+                onRequestNormalizeStructure?.(block.id);
+              }}
+              data-tooltip="Normalize structure"
               data-tooltip-delay="300"
             >
-              <GripVertical size={18} />
+              <Layers size={16} />
             </button>
-            {isTextBlock ? (
-              <button
-                type="button"
-                className="canvas-block-normalize-btn"
-                aria-label="Normalize structure"
-                disabled={isNormalizeDisabled}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onRequestNormalizeStructure?.(block.id);
-                }}
-                data-tooltip="Normalize structure"
-                data-tooltip-delay="300"
-              >
-                <Layers size={16} />
-              </button>
-            ) : null}
-            <div className="canvas-block-delete-wrapper">
-              <button
-                type="button"
-                ref={removeButtonRef}
+          ) : null}
+          <div className="canvas-block-delete-wrapper">
+            <button
+              type="button"
+              ref={removeButtonRef}
               className="canvas-block-remove-btn"
               aria-label="Remove block"
               onClick={showConfirmation}
@@ -281,7 +289,23 @@ const BlockItem: React.FC<BlockItemProps> = ({
           </div>
         </div>
       ) : null}
-      <div className="canvas-block-content">
+      <div
+        ref={setNodeRef}
+        style={{
+          transform: CSS.Transform.toString(transform),
+          transition,
+        }}
+        className={`canvas-block${focusedBlockId === block.id ? ' is-focused' : ''}`}
+        data-block-id={block.id}
+        onPointerDownCapture={() => onBlockPointerDown?.(block)}
+        onFocusCapture={() => onBlockFocusIn?.(block.id)}
+        onMouseLeave={() => setIsConfirming(false)}
+        onMouseDown={(e) => {
+          e.stopPropagation();
+          onRequestFocus(block.id);
+        }}
+      >
+        <div className="canvas-block-content">
           {renderer(block, {
             onTextContextChange,
             onTextActionRegister,
@@ -297,16 +321,16 @@ const BlockItem: React.FC<BlockItemProps> = ({
               onInsightUpdate?.(sectionId, blockId, updates),
             onChartUpdate: (blockId, updates) =>
               onChartUpdate?.(sectionId, blockId, updates),
-          onSpreadsheetInsertSource: (sourceId) => {
-            onSpreadsheetInsertSource?.(sectionId, block.id, sourceId);
-          },
+            onSpreadsheetInsertSource: (sourceId) =>
+              onSpreadsheetInsertSource?.(sectionId, block.id, sourceId) ?? null,
             onDerivedTableTitleChange: (blockId, title) =>
               onDerivedTableTitleChange?.(sectionId, blockId, title),
             onDerivedTableSourceNavigate: (blockId, sourceBlockId) =>
               onDerivedTableSourceNavigate?.(sectionId, blockId, sourceBlockId),
-          onDerivedTableComputeFingerprint,
-        })}
+            onDerivedTableComputeFingerprint,
+          })}
         </div>
+      </div>
       {portalHostRef.current &&
         isConfirming &&
         confirmationStyle &&

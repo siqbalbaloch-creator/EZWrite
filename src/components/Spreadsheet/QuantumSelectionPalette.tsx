@@ -3,6 +3,8 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  ArrowLeft,
+  ArrowRight,
   Copy,
   CopyPlus,
   Trash2,
@@ -22,6 +24,8 @@ import { useEditorStore } from '../../stores/editorStore';
 import { useDataStoreStore } from '../../stores/dataStoreStore';
 import { useContextActionPaletteController } from '../../components/ContextActionPaletteController';
 import type { ContextActionItem } from '../../components/ContextActionPalette';
+import { buildColumnDeletePayload } from '../../utils/spreadsheetColumns';
+import { createColumnSchema, type ColumnSchema, type Cell, type RowData } from '../../models/dataStore';
 import type { Suggestion } from '../../commandPalette/suggestions/AISuggestionGenerator';
 
 type AggregateFn = 'SUM' | 'AVERAGE' | 'COUNT';
@@ -84,6 +88,21 @@ const hasValidRect = (rect: ReturnType<typeof computeRectFromElements> | null) =
   rect.right - rect.left > 0 &&
   rect.bottom - rect.top > 0;
 
+const shiftCellsForColumnInsert = (
+  cells: Record<string, Cell> | undefined,
+  insertIndex: number,
+) => {
+  if (!cells) return {};
+  const next: Record<string, Cell> = {};
+  Object.entries(cells).forEach(([key, cell]) => {
+    const { row, col } = parseCellId(key);
+    const targetCol = col >= insertIndex ? col + 1 : col;
+    const nextKey = getCellId(row, targetCol);
+    next[nextKey] = cell;
+  });
+  return next;
+};
+
 const COLOR_PALETTE = [
   { id: 'white', label: 'White', value: '#FFFFFF' },
   { id: 'black', label: 'Black', value: '#111827' },
@@ -92,6 +111,13 @@ const COLOR_PALETTE = [
   { id: 'green', label: 'Green', value: '#10B981' },
   { id: 'blue', label: 'Blue', value: '#3B82F6' },
   { id: 'orange', label: 'Orange', value: '#F97316' },
+];
+
+const HEADER_COLOR_OPTIONS = [
+  { id: 'slate', label: 'Slate', value: '#e2e8f0' },
+  { id: 'sky', label: 'Sky', value: '#e0f2fe' },
+  { id: 'sage', label: 'Sage', value: '#ecfdf5' },
+  { id: 'amber', label: 'Amber', value: '#fef3c7' },
 ];
 
 const NUMBER_FORMAT_OPTIONS: Array<{
@@ -136,6 +162,8 @@ const ColorSwatch: React.FC<{ color: string }> = ({ color }) => (
   <span className="cap-color-swatch" aria-hidden="true" style={{ backgroundColor: color }} />
 );
 
+const escapeAttributeValue = (value: string) => value.replace(/(["\\])/g, '\\$1');
+
 export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = ({
   sheetId,
   tableId: propTableId,
@@ -156,6 +184,12 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
   const setCellFormat = spreadsheetStore((s) => s.setCellFormat);
   const getCell = spreadsheetStore((s) => s.getCell);
   const getCellFormat = spreadsheetStore((s) => s.getCellFormat);
+  const selectedColumnId = spreadsheetStore((s) => s.selectedColumnId);
+  const columnHeaderColors = spreadsheetStore((s) => s.columnHeaderColors);
+  const setColumnHeaderColor = spreadsheetStore((s) => s.setColumnHeaderColor);
+  const setSelectedColumnId = spreadsheetStore((s) => s.setSelectedColumnId);
+  const selectedColumnIds = spreadsheetStore((s) => s.selectedColumnIds);
+  const setSelectedColumnIds = spreadsheetStore((s) => s.setSelectedColumnIds);
   const mergeCells = spreadsheetStore((s) => s.mergeCells);
   const cellMergeMap = spreadsheetStore((s) => s.cellMergeMap);
   const setColumnWidth = spreadsheetStore((s) => s.setColumnWidth);
@@ -203,6 +237,12 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
 
   const resolvedTableId = propTableId ?? resolveLegacyTableId();
   const resolvedTable = resolvedTableId ? getTable(resolvedTableId) : null;
+  const columnModeColumnId = selectedColumnIds[0] ?? selectedColumnId;
+  const columnIndex = useMemo(() => {
+    if (!resolvedTable || !columnModeColumnId) return -1;
+    return resolvedTable.columns?.findIndex((col) => col.id === columnModeColumnId) ?? -1;
+  }, [resolvedTable, columnModeColumnId]);
+  const isColumnMode = selectedColumnIds.length > 0 && columnIndex >= 0;
 
   const selectionMatrix = useMemo(() => {
     if (!resolvedTable || !selectionBounds) return [];
@@ -687,6 +727,89 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
     });
   }, [selectionCellIds, onRecordUndo, setColumnWidth]);
 
+  const insertColumnAt = useCallback(
+    (targetIndex: number) => {
+      if (!isColumnMode || !resolvedTableId) return;
+      onRecordUndo?.();
+      updateData(resolvedTableId, (current) => {
+        const base = current ?? resolvedTable;
+        if (!base) return null;
+        const columns = base.columns ?? [];
+        const normalizedIndex = Math.max(0, Math.min(targetIndex, columns.length));
+        const nextColumns = [...columns];
+        const newColumn = createColumnSchema(`Column ${normalizedIndex + 1}`);
+        nextColumns.splice(normalizedIndex, 0, newColumn);
+        const nextRowData = (base.rowData || []).map((row) => ({
+          ...row,
+          values: { ...(row.values || {}), [newColumn.id]: null },
+        }));
+        const shiftedCells = shiftCellsForColumnInsert(base.cells, normalizedIndex);
+        return {
+          ...base,
+          columns: nextColumns,
+          cols: nextColumns.length,
+          rowData: nextRowData,
+          cells: shiftedCells,
+          version: (base.version || 1) + 1,
+        };
+      });
+    },
+    [isColumnMode, resolvedTable, resolvedTableId, updateData, onRecordUndo],
+  );
+
+  const handleAddColumnLeft = useCallback(() => {
+    if (!resolvedTable) return;
+    const columns = resolvedTable.columns || [];
+    const indexes = selectedColumnIds
+      .map((id) => columns.findIndex((col) => col.id === id))
+      .filter((idx) => idx >= 0);
+    const targetIndex = indexes.length > 0 ? Math.min(...indexes) : columns.length;
+    insertColumnAt(targetIndex);
+  }, [resolvedTable, selectedColumnIds, insertColumnAt]);
+
+  const handleAddColumnRight = useCallback(() => {
+    if (!resolvedTable) return;
+    const columns = resolvedTable.columns || [];
+    const indexes = selectedColumnIds
+      .map((id) => columns.findIndex((col) => col.id === id))
+      .filter((idx) => idx >= 0);
+    const targetIndex =
+      indexes.length > 0 ? Math.max(...indexes) + 1 : columns.length;
+    insertColumnAt(targetIndex);
+  }, [resolvedTable, selectedColumnIds, insertColumnAt]);
+
+  const handleDeleteColumn = useCallback(() => {
+    if (!isColumnMode || !resolvedTable || selectedColumnIds.length === 0) return;
+    onRecordUndo?.();
+    updateData(resolvedTable.id, (current) => {
+      let next = current ?? resolvedTable;
+      selectedColumnIds.forEach((colId) => {
+        const columns = next.columns || [];
+        const columnIndexToDelete = columns.findIndex((col) => col.id === colId);
+        if (columnIndexToDelete === -1) return;
+        const payload = buildColumnDeletePayload(next, colId, columnIndexToDelete);
+        if (!payload) return;
+        next = {
+          ...(next ?? {}),
+          ...payload,
+        };
+      });
+      return next;
+    });
+    selectedColumnIds.forEach((colId) => setColumnHeaderColor(colId, null));
+    setSelectedColumnId(null);
+    setSelectedColumnIds([]);
+  }, [
+    isColumnMode,
+    resolvedTable,
+    selectedColumnIds,
+    updateData,
+    onRecordUndo,
+    setColumnHeaderColor,
+    setSelectedColumnId,
+    setSelectedColumnIds,
+  ]);
+
   const contextPaletteCoreActions = useMemo<ContextActionItem[]>(() => [
     {
       id: 'sheet-core-copy',
@@ -862,13 +985,87 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
     applyStyleToSelection,
   ]);
 
+  const columnPaletteCoreActions = useMemo<ContextActionItem[]>(() => {
+    if (!isColumnMode) return [];
+    return [
+      {
+        id: 'sheet-column-add-left',
+        label: 'Add column left',
+        icon: <ArrowLeft size={16} />,
+        onClick: handleAddColumnLeft,
+      },
+      {
+        id: 'sheet-column-add-right',
+        label: 'Add column right',
+        icon: <ArrowRight size={16} />,
+        onClick: handleAddColumnRight,
+      },
+      {
+        id: 'sheet-column-delete',
+        label: 'Delete column',
+        icon: <Trash2 size={16} />,
+        onClick: handleDeleteColumn,
+      },
+    ];
+  }, [isColumnMode, handleAddColumnLeft, handleAddColumnRight, handleDeleteColumn]);
+
+  const columnPaletteContextActions = useMemo<ContextActionItem[]>(() => {
+    if (!isColumnMode) return [];
+    const colorActions = HEADER_COLOR_OPTIONS.map((option) => ({
+      id: `sheet-column-header-color-${option.id}`,
+      label: 'Header color',
+      icon: <ColorSwatch color={option.value} />,
+      onClick: () => {
+        selectedColumnIds.forEach((colId) => {
+          setColumnHeaderColor(colId, option.value);
+        });
+      },
+      disabled:
+        selectedColumnIds.length === 0 ||
+        selectedColumnIds.every((colId) => columnHeaderColors[colId] === option.value),
+    }));
+    const clearFormattingAction: ContextActionItem = {
+      id: 'sheet-column-clear-formatting',
+      label: 'Clear formatting',
+      icon: <Eraser size={16} />,
+      onClick: () => {
+        selectedColumnIds.forEach((colId) => setColumnHeaderColor(colId, null));
+      },
+      disabled:
+        selectedColumnIds.length === 0 ||
+        selectedColumnIds.every((colId) => !columnHeaderColors[colId]),
+    };
+    return [...colorActions, clearFormattingAction];
+  }, [
+    columnHeaderColors,
+    isColumnMode,
+    selectedColumnIds,
+    setColumnHeaderColor,
+  ]);
+
   const paletteActions = useMemo(
-    () => ({
-      coreActions: contextPaletteCoreActions,
-      contextActions: contextPaletteContextActions,
-      overflowActions: contextPaletteOverflowActions,
-    }),
-    [contextPaletteCoreActions, contextPaletteContextActions, contextPaletteOverflowActions],
+    () => {
+      if (isColumnMode) {
+        return {
+          coreActions: columnPaletteCoreActions,
+          contextActions: columnPaletteContextActions,
+          overflowActions: [],
+        };
+      }
+      return {
+        coreActions: contextPaletteCoreActions,
+        contextActions: contextPaletteContextActions,
+        overflowActions: contextPaletteOverflowActions,
+      };
+    },
+    [
+      isColumnMode,
+      columnPaletteCoreActions,
+      columnPaletteContextActions,
+      contextPaletteCoreActions,
+      contextPaletteContextActions,
+      contextPaletteOverflowActions,
+    ],
   );
 
   const showFrameRef = useRef<number | null>(null);
@@ -903,17 +1100,13 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
       }
       cancelScheduledShow();
       const emitPalette = () => {
-        const actionCount =
-          paletteActions.coreActions.length +
-          paletteActions.contextActions.length +
-          paletteActions.overflowActions.length;
-        console.log('[SpreadsheetPalette] EMIT SHOW', rect, actionCount);
         showContextActionPalette({
           source: 'spreadsheet',
           rect,
           coreActions: paletteActions.coreActions,
           contextActions: paletteActions.contextActions,
           overflowActions: paletteActions.overflowActions,
+          anchorAbove: isColumnMode,
         });
       };
       if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
@@ -938,6 +1131,13 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
   const getSelectionBoundingRect = useCallback(() => {
     if (typeof document === 'undefined') return null;
     if (!isActiveSpreadsheetFocused()) return null;
+    if (isColumnMode && selectedColumnId) {
+      const selector = `.spreadsheet-column-header[data-column-id="${escapeAttributeValue(selectedColumnId)}"]`;
+      const header = document.querySelector<HTMLElement>(selector);
+      if (header) {
+        return header.getBoundingClientRect();
+      }
+    }
     const focusedGrid =
       document.querySelector<HTMLElement>('.canvas-block.is-focused .spreadsheet-grid-wrapper');
     if (!focusedGrid) return null;
@@ -945,7 +1145,7 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
       focusedGrid.querySelectorAll<HTMLElement>('.spreadsheet-cell.is-selected'),
     );
     return computeRectFromElements(elements);
-  }, [isActiveSpreadsheetFocused]);
+  }, [isActiveSpreadsheetFocused, isColumnMode, selectedColumnId]);
 
   const isAnchorOutOfView = useCallback(
     (rect: ReturnType<typeof computeRectFromElements> | null) => {

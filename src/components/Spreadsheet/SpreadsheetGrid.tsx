@@ -86,6 +86,10 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const mergedCells = blockStore((s) => s.mergedCells);
   const cellMergeMap = blockStore((s) => s.cellMergeMap);
   const headerRowEnabled = blockStore((s) => s.headerRowEnabled);
+  const selectedColumnId = blockStore((s) => s.selectedColumnId);
+  const setColumnPaletteSelectedColumnId = blockStore((s) => s.setSelectedColumnId);
+  const setSelectedColumnIds = blockStore((s) => s.setSelectedColumnIds);
+  const columnHeaderColors = blockStore((s) => s.columnHeaderColors);
   const isLocked = useIsDocumentLocked();
   const allowMutations = !isLocked;
   const safeSetSpreadsheetCellValue = useCallback(
@@ -185,9 +189,6 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const [formulaRangeText, setFormulaRangeText] = useState<string | null>(null);
   const [recentRowId, setRecentRowId] = useState<string | null>(null);
   const [deletingRowIds, setDeletingRowIds] = useState<Set<string>>(new Set());
-  const [openColumnMenuId, setOpenColumnMenuId] = useState<string | null>(null);
-  const [confirmColumnDeleteId, setConfirmColumnDeleteId] = useState<string | null>(null);
-  const [selectedColumnId, setSelectedColumnId] = useState<string | null>(null);
   const [editingColumnId, setEditingColumnId] = useState<string | null>(null);
   const [editingColumnName, setEditingColumnName] = useState('');
   const pendingDeleteTimers = useRef<Map<string, number>>(new Map());
@@ -229,9 +230,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     setIsFormulaMode(false);
     setRawFormulaString('');
     setFormulaRangeText(null);
-    setSelectedColumnId(null);
-    setOpenColumnMenuId(null);
-    setConfirmColumnDeleteId(null);
+    clearColumnSelection();
     setEditingColumnId(null);
     setEditingColumnName('');
     const activeInput = document.activeElement as HTMLElement | null;
@@ -284,6 +283,41 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     },
     [colCount, getColId, getRowId, rowCount, setAnchorCell, setSelectedCell, setSelectedRange],
   );
+  const clearColumnSelection = useCallback(() => {
+    setColumnPaletteSelectedColumnId(null);
+    setSelectedColumnIds([]);
+  }, [setColumnPaletteSelectedColumnId, setSelectedColumnIds]);
+  const setColumnSelectionRange = useCallback(
+    (startCol: number, endCol: number) => {
+      if (rowCount === 0 || colCount === 0) {
+        clearColumnSelection();
+        return;
+      }
+      const boundedMinCol = Math.max(0, Math.min(colCount - 1, Math.min(startCol, endCol)));
+      const boundedMaxCol = Math.max(0, Math.min(colCount - 1, Math.max(startCol, endCol)));
+      applySelectionBounds(0, rowCount - 1, boundedMinCol, boundedMaxCol);
+      const columnIds: string[] = [];
+      for (let c = boundedMinCol; c <= boundedMaxCol; c += 1) {
+        const colId = getColId(c);
+        if (colId) columnIds.push(colId);
+      }
+      if (columnIds.length === 0) {
+        clearColumnSelection();
+        return;
+      }
+      setSelectedColumnIds(columnIds);
+      setColumnPaletteSelectedColumnId(columnIds[0]);
+    },
+    [
+      rowCount,
+      colCount,
+      applySelectionBounds,
+      getColId,
+      clearColumnSelection,
+      setSelectedColumnIds,
+      setColumnPaletteSelectedColumnId,
+    ],
+  );
   const selectRowRange = useCallback(
     (targetRow: number, extend: boolean) => {
       if (rowCount === 0 || colCount === 0) return;
@@ -293,9 +327,17 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         anchorRow !== null ? Math.min(anchorRow, targetRow) : targetRow;
       const maxRow =
         anchorRow !== null ? Math.max(anchorRow, targetRow) : targetRow;
+      clearColumnSelection();
       applySelectionBounds(minRow, maxRow, 0, colCount - 1);
     },
-    [applySelectionBounds, colCount, rowCount, rowIndexById, selectedCell],
+    [
+      applySelectionBounds,
+      colCount,
+      rowCount,
+      rowIndexById,
+      selectedCell,
+      setColumnPaletteSelectedColumnId,
+    ],
   );
   const selectColumnRange = useCallback(
     (targetCol: number, extend: boolean) => {
@@ -306,9 +348,9 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         anchorCol !== null ? Math.min(anchorCol, targetCol) : targetCol;
       const maxCol =
         anchorCol !== null ? Math.max(anchorCol, targetCol) : targetCol;
-      applySelectionBounds(0, rowCount - 1, minCol, maxCol);
+      setColumnSelectionRange(minCol, maxCol);
     },
-    [applySelectionBounds, colCount, rowCount, colIndexById, selectedCell],
+    [colCount, rowCount, colIndexById, selectedCell, setColumnSelectionRange],
   );
   const handleRowHeaderMouseDown = useCallback(
     (row: number, e: React.MouseEvent<HTMLDivElement>) => {
@@ -321,29 +363,32 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         return;
       }
       e.preventDefault();
+      clearColumnSelection();
       selectRowRange(row, e.shiftKey);
     },
-    [selectRowRange],
+    [selectRowRange, setColumnPaletteSelectedColumnId],
   );
   const handleColumnHeaderMouseDown = useCallback(
     (col: number, e: React.MouseEvent<HTMLDivElement>) => {
       if (e.button !== 0) return;
       const target = e.target as HTMLElement;
       if (
-        target.closest('.column-menu') ||
-        target.closest('.column-menu-trigger') ||
-        target.closest('.column-menu-item') ||
         target.closest('.column-rename-input') ||
         target.closest('.spreadsheet-col-resize-handle')
       ) {
         return;
       }
       e.preventDefault();
-      selectColumnRange(col, e.shiftKey);
+      if (e.shiftKey) {
+        selectColumnRange(col, true);
+      } else {
+        setColumnSelectionRange(col, col);
+      }
+      columnDragAnchorRef.current = col;
+      setIsColumnDragActive(true);
     },
-    [selectColumnRange],
+    [selectColumnRange, setColumnSelectionRange],
   );
-
   // Auto-seed a first column if table has none, so the grid can render and accept data entry.
   useEffect(() => {
     if (tableId && table && (table.columns?.length || 0) === 0) {
@@ -464,6 +509,39 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const mouseDownPointRef = useRef<{ x: number; y: number } | null>(null);
   const dragThresholdSq = 4 * 4;
   const [bodyViewportHeight, setBodyViewportHeight] = useState(0);
+  const [isColumnDragActive, setIsColumnDragActive] = useState(false);
+  const columnDragAnchorRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!isColumnDragActive) return undefined;
+    if (typeof window === 'undefined') return undefined;
+    const handlePointerMove = (event: PointerEvent) => {
+      const element = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null;
+      const header =
+        element?.closest<HTMLElement>('.spreadsheet-column-header') ?? null;
+      const attr = header?.getAttribute('data-column-index');
+      const hoveredCol = attr !== undefined && attr !== null ? Number(attr) : null;
+      if (
+        hoveredCol === null ||
+        Number.isNaN(hoveredCol) ||
+        columnDragAnchorRef.current === null
+      ) {
+        return;
+      }
+      setColumnSelectionRange(columnDragAnchorRef.current, hoveredCol);
+    };
+    const stopDrag = () => {
+      setIsColumnDragActive(false);
+      columnDragAnchorRef.current = null;
+    };
+    document.addEventListener('pointermove', handlePointerMove);
+    document.addEventListener('pointerup', stopDrag);
+    document.addEventListener('pointercancel', stopDrag);
+    return () => {
+      document.removeEventListener('pointermove', handlePointerMove);
+      document.removeEventListener('pointerup', stopDrag);
+      document.removeEventListener('pointercancel', stopDrag);
+    };
+  }, [isColumnDragActive, setColumnSelectionRange]);
 
   useEffect(() => {
     const target = gridRef.current;
@@ -495,6 +573,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
 
   const handleMouseDown = useCallback((row: number, col: number, e: React.MouseEvent) => {
     if (e.button !== 0) return;
+    clearColumnSelection();
     selectionStartRef.current = { row, col };
     dragActiveRef.current = false;
     shiftExtendRef.current = e.shiftKey;
@@ -522,7 +601,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         setSelectedRange(new Set([key]));
       }
     }
-  }, [getColId, getRowId, isFormulaMode, formulaTargetCell, resetSelectionAnchor]);
+  }, [getColId, getRowId, isFormulaMode, formulaTargetCell, resetSelectionAnchor, setColumnPaletteSelectedColumnId]);
 
   const handleMouseMove = useCallback((row: number, col: number, e: React.MouseEvent) => {
     if (isFillDraggingRef.current) {
@@ -1282,9 +1361,13 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         selectedCell?.rowId != null ? rowIndexById.get(selectedCell.rowId) ?? 0 : 0;
       const currentColIndex =
         selectedCell?.colId != null ? colIndexById.get(selectedCell.colId) ?? 0 : 0;
+      const maxRowIndex = rowCount > 0 ? rowCount - 1 : 0;
+      const maxColIndex = columns.length > 0 ? columns.length - 1 : 0;
+      const boundedRowIndex = Math.max(0, Math.min(currentRowIndex, maxRowIndex));
+      const boundedColIndex = Math.max(0, Math.min(currentColIndex, maxColIndex));
 
-      let nextRow = currentRowIndex;
-      let nextCol = currentColIndex;
+      let nextRow = boundedRowIndex;
+      let nextCol = boundedColIndex;
       const requestEdit = false;
 
       switch (key) {
@@ -1300,39 +1383,51 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         case 'ArrowRight':
           nextCol = currentColIndex + 1;
           break;
-        case 'Enter':
-          nextRow = currentRowIndex + (e.shiftKey ? -1 : 1);
+        case 'Enter': {
+          if (e.shiftKey) {
+            nextRow = currentRowIndex - 1;
+          } else if (currentColIndex >= columns.length - 1) {
+            nextRow = currentRowIndex + 1;
+            nextCol = 0;
+          } else {
+            nextRow = currentRowIndex + 1;
+          }
           break;
-        case 'Tab':
-          nextCol = currentColIndex + (e.shiftKey ? -1 : 1);
+        }
+        case 'Tab': {
+          if (e.shiftKey) {
+            if (currentColIndex <= 0) {
+              nextRow = currentRowIndex - 1;
+              nextCol = Math.max(columns.length - 1, 0);
+            } else {
+              nextCol = currentColIndex - 1;
+            }
+          } else if (currentColIndex >= columns.length - 1) {
+            nextRow = currentRowIndex;
+            nextCol = currentColIndex + 1;
+          } else {
+            nextCol = currentColIndex + 1;
+          }
           break;
+        }
       }
 
       void navigateToCell(nextRow, nextCol, requestEdit);
     },
-    [colIndexById, isFormulaMode, navigateToCell, onRedo, onUndo, rowIndexById, selectedCell?.colId, selectedCell?.rowId, startEditAtSelection],
+    [
+      colIndexById,
+      columns,
+      isFormulaMode,
+      navigateToCell,
+      onRedo,
+      onUndo,
+      rowCount,
+      rowIndexById,
+      selectedCell?.colId,
+      selectedCell?.rowId,
+      startEditAtSelection,
+    ],
   );
-
-  useEffect(() => {
-    if (!openColumnMenuId) return;
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-      if (target.closest('.column-menu') || target.closest('.column-menu-trigger')) return;
-      setOpenColumnMenuId(null);
-      setConfirmColumnDeleteId(null);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      setOpenColumnMenuId(null);
-      setConfirmColumnDeleteId(null);
-    };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [openColumnMenuId]);
 
   const columnIndexToLetters = useCallback((index: number) => {
     let n = index + 1;
@@ -1386,8 +1481,6 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const startColumnRename = useCallback((colId: string, currentName: string) => {
     setEditingColumnId(colId);
     setEditingColumnName(currentName);
-    setOpenColumnMenuId(null);
-    setConfirmColumnDeleteId(null);
   }, []);
 
   const commitColumnRename = useCallback(() => {
@@ -1599,40 +1692,6 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     [getSelectionBounds, safeSetIsFillDragging],
   );
 
-
-  const performColumnDelete = useCallback(
-    (columnId: string) => {
-      if (!table) return;
-      const cols = table.columns || [];
-      if (cols.length <= 1) return;
-      const colIndex = cols.findIndex((c) => c.id === columnId);
-      if (colIndex === -1) return;
-
-      const nextCols = cols.filter((c) => c.id !== columnId);
-      const nextRowData = (table.rowData || []).map((row) => {
-        const { [columnId]: _removed, ...rest } = row.values || {};
-        return { ...row, values: rest };
-      });
-
-      const nextCells = { ...(table.cells || {}) };
-      const colLetters = columnIndexToLetters(colIndex);
-      const colRegex = new RegExp(`^${colLetters}\\d+$`);
-      Object.keys(nextCells).forEach((key) => {
-        if (colRegex.test(key)) {
-          delete (nextCells as any)[key];
-        }
-      });
-
-      safeUpdateData(table.id, () => ({
-        columns: nextCols,
-        cols: nextCols.length,
-        rowData: nextRowData,
-        cells: nextCells,
-        version: (table.version || 1) + 1,
-      }));
-    },
-    [columnIndexToLetters, table, updateData],
-  );
 
   const focusRowStart = useCallback(
     (rowId: string) => {
@@ -1949,45 +2008,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     return map;
   }, [columns, rowsData]);
 
-  const validationWarnings = useMemo(() => {
-    const map = new Map<string, string[]>();
-    const addWarn = (rowId: string, colId: string, msg: string) => {
-      const key = `${rowId}:${colId}`;
-      const arr = map.get(key) || [];
-      arr.push(msg);
-      map.set(key, arr);
-    };
-
-    columns.forEach((col) => {
-      const colId = col.id;
-      const inferred = inferredTypes.get(colId);
-      const inferredType = inferred?.type || 'unknown';
-      const conf = inferred?.confidence || 0;
-      rowsData.forEach((row) => {
-        const rowId = row.id;
-        const val = row.values?.[colId];
-        const cls = classifyValue(val);
-        const isMissing = cls === 'empty';
-        if (isMissing) {
-          addWarn(rowId, colId, 'Missing value');
-          return;
-        }
-        if (inferredType === 'unknown' || inferredType === 'mixed') return;
-        if (cls !== inferredType) {
-          if (inferredType === 'date') {
-            const raw = String(val ?? '').trim();
-            if (!isDateLikeValue(raw)) {
-              addWarn(rowId, colId, `Value deviates from inferred date (conf ${(conf * 100).toFixed(0)}%)`);
-            }
-          } else {
-            addWarn(rowId, colId, `Value deviates from inferred ${inferredType} (conf ${(conf * 100).toFixed(0)}%)`);
-          }
-        }
-      });
-    });
-
-    return map;
-  }, [columns, rowsData, inferredTypes]);
+  const validationWarnings = useMemo(() => new Map<string, string[]>(), []);
 
   return (
     <div
@@ -2094,27 +2115,27 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                   inferred && inferred.type !== 'unknown'
                     ? `Mostly: ${inferred.type} (conf ${(inferred.confidence * 100).toFixed(0)}%)`
                     : 'Type will be inferred';
-                const isMenuOpen = !!colId && openColumnMenuId === colId;
-                const isConfirming = !!colId && confirmColumnDeleteId === colId;
                 const isEditing = !!colId && editingColumnId === colId;
                 const isSelected = !!colId && selectedColumnId === colId;
+                const headerColor = colId ? columnHeaderColors[colId] : undefined;
 
                 return (
-                  <div
-                    key={colId || col}
-                    className={`spreadsheet-column-header${isSelected ? ' is-selected' : ''}${isEditing ? ' is-editing' : ''}`}
-                    tabIndex={-1}
-                    onMouseDown={(e) => handleColumnHeaderMouseDown(col, e)}
-                    onClick={(e) => {
-                      if (colId) {
-                        setSelectedColumnId(colId);
-                        if (e.detail >= 2) {
+                    <div
+                      key={colId || col}
+                      className={`spreadsheet-column-header${isSelected ? ' is-selected' : ''}${isEditing ? ' is-editing' : ''}`}
+                      data-column-id={colId ?? undefined}
+                      data-column-index={col}
+                      tabIndex={-1}
+                      onMouseDown={(e) => handleColumnHeaderMouseDown(col, e)}
+                      onClick={(e) => {
+                        if (colId) {
+                          if (e.detail >= 2) {
                           startColumnRename(colId, colName);
                         }
                       }
                     }}
                     onFocus={() => {
-                      if (colId) setSelectedColumnId(colId);
+                      setColumnSelectionRange(col, col);
                     }}
                     style={{
                       width: getColumnWidth(col),
@@ -2125,7 +2146,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                       justifyContent: "space-between",
                       fontWeight: 600,
                       fontSize: 12,
-                      backgroundColor: "#f9fafb",
+                      backgroundColor: headerColor ?? undefined,
                       border: "1px solid #e5e7eb",
                       borderBottom: "2px solid #d1d5db",
                       cursor: "default",
@@ -2160,79 +2181,6 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                     <span className="column-hint" aria-hidden="true">
                       {hoverLabel}
                     </span>
-                    {colId && (
-                      <div className={`column-menu-anchor${isMenuOpen ? ' is-open' : ''}`}>
-                        <button
-                          type="button"
-                          className="column-menu-trigger"
-                          aria-label="Column options"
-                          aria-haspopup="menu"
-                          aria-expanded={isMenuOpen}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOpenColumnMenuId((prev) => (prev === colId ? null : colId));
-                            setConfirmColumnDeleteId(null);
-                          }}
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                          }}
-                          tabIndex={-1}
-                        >
-                          ...
-                        </button>
-                        <div className={`column-menu${isMenuOpen ? ' is-open' : ''}`} role="menu">
-                          <button
-                            type="button"
-                            className="column-menu-item"
-                            role="menuitem"
-                            onClick={() => startColumnRename(colId, colName)}
-                            tabIndex={-1}
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                            }}
-                          >
-                            Rename column
-                          </button>
-                          <button
-                            type="button"
-                            className="column-menu-item"
-                            role="menuitem"
-                            onClick={() => {
-                              insertColumnAfter(col);
-                              setOpenColumnMenuId(null);
-                              setConfirmColumnDeleteId(null);
-                            }}
-                            tabIndex={-1}
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                            }}
-                          >
-                            Add column
-                          </button>
-                          <button
-                            type="button"
-                            className="column-menu-item"
-                            role="menuitem"
-                            onClick={() => {
-                              if (!isConfirming) {
-                                setConfirmColumnDeleteId(colId);
-                                return;
-                              }
-                              performColumnDelete(colId);
-                              setOpenColumnMenuId(null);
-                              setConfirmColumnDeleteId(null);
-                            }}
-                            disabled={columns.length <= 1}
-                            tabIndex={-1}
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                            }}
-                          >
-                            {isConfirming ? 'Confirm delete' : 'Delete column'}
-                          </button>
-                        </div>
-                      </div>
-                    )}
                     <div
                       className="spreadsheet-col-resize-handle"
                       onMouseDown={(e) => {
@@ -2283,12 +2231,13 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
             e.clipboardData.setData('application/x-letters-cells', JSON.stringify(payload));
             e.preventDefault();
           }}
-          onMouseDown={(e) => {
-            const target = e.target as HTMLElement;
-            if (target.closest('.qs-chart-overlay')) return;
-            if (!target.closest('.spreadsheet-cell input') && gridRef.current) {
-              gridRef.current.focus();
-            }
+            onMouseDown={(e) => {
+              const target = e.target as HTMLElement;
+              if (target.closest('.qs-chart-overlay')) return;
+              if (!target.closest('.spreadsheet-cell input') && gridRef.current) {
+                gridRef.current.focus();
+              }
+              clearColumnSelection();
             onBackgroundPointerDown?.();
           }}
           onKeyDown={handleGridKeyDown}
@@ -2501,6 +2450,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                             })()}
                             rowIndex={row}
                             colIndex={col}
+                            definedColumnCount={colCount}
                             isMergedHidden={isMergedHidden}
                             isMergeAnchor={!!mergeInfo?.isAnchor}
                             isHeaderRow={isHeaderRow}

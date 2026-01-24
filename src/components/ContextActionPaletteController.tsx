@@ -28,6 +28,7 @@ export interface ContextActionPaletteRequest {
   overflowGroups?: OverflowGroupConfig[];
   portalRoot?: HTMLElement | null;
   renderInBlock?: boolean;
+  anchorAbove?: boolean;
 }
 
 interface ContextActionPaletteControllerValue {
@@ -105,6 +106,7 @@ const computeTextPalettePosition = (
 const computeSpreadsheetPalettePosition = (
   rect: PaletteRect,
   paletteRect: DOMRect,
+  request: ContextActionPaletteRequest,
 ): { left: number; top: number } => {
   const selectionWidth = rect.right - rect.left;
   const centeredLeft = rect.left + (selectionWidth - paletteRect.width) / 2;
@@ -123,13 +125,34 @@ const computeSpreadsheetPalettePosition = (
       left = Math.min(Math.max(left, minCanvasLeft), Math.max(minCanvasLeft, maxCanvasLeft));
     }
   }
-  let top = rect.top - paletteRect.height - SPREADSHEET_PALETTE_OFFSET;
-  if (typeof window !== 'undefined') {
-    const viewportTop = window.scrollY ?? window.pageYOffset ?? 0;
-    if (top < viewportTop) {
-      top = rect.bottom + SPREADSHEET_PALETTE_OFFSET;
+  const viewportTop =
+    typeof window !== 'undefined' ? window.scrollY ?? window.pageYOffset ?? 0 : 0;
+  const viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 0;
+  const viewportBottom = viewportTop + viewportHeight;
+
+  const minTop = viewportTop + TEXT_PALETTE_EDGE_PADDING;
+  const maxTop = viewportBottom - TEXT_PALETTE_EDGE_PADDING - paletteRect.height;
+  const clampTop = (value: number) => {
+    if (maxTop < minTop) {
+      return minTop;
     }
+    if (value < minTop) return minTop;
+    if (value > maxTop) return maxTop;
+    return value;
+  };
+
+  let top: number;
+  if (request.anchorAbove) {
+    const desiredTop = rect.top - paletteRect.height - SPREADSHEET_PALETTE_OFFSET;
+    top = clampTop(desiredTop);
+  } else {
+    const belowCandidate = rect.bottom + SPREADSHEET_PALETTE_OFFSET;
+    const fitsBelow =
+      viewportHeight === 0 || belowCandidate + paletteRect.height <= viewportBottom - TEXT_PALETTE_EDGE_PADDING;
+    top = fitsBelow ? belowCandidate : rect.top - paletteRect.height - SPREADSHEET_PALETTE_OFFSET;
+    top = clampTop(top);
   }
+
   return { left, top };
 };
 
@@ -153,7 +176,7 @@ const computePaletteStyle = (
   }
   const position =
     request.source === 'spreadsheet'
-      ? computeSpreadsheetPalettePosition(request.rect, paletteRect)
+      ? computeSpreadsheetPalettePosition(request.rect, paletteRect, request)
       : computeTextPalettePosition(request.rect, paletteRect);
   if (portalRect) {
     return {

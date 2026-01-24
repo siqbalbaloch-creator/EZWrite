@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Info, X } from 'lucide-react';
 import {
   Bar,
@@ -16,9 +16,12 @@ import {
 import {
   buildPresentationOutlineItems,
   buildCondensedSlidePreview,
+  hasVisibleTableRow,
   type CondensedSlidePreview,
+  type PresentationOutlineItem,
   type PresentationPreviewSource,
   type PresentationTone,
+  TABLE_SAMPLE_ROW_LIMIT,
 } from '../../Services/presentationPreviewState';
 import {
   resolveChartBlock,
@@ -28,6 +31,8 @@ import {
   resolveInsightBlock,
   resolveInsightContent,
   resolveSpreadsheetPlainText,
+  resolveSpreadsheetTableModel,
+  formatTableModelAsPlainText,
   resolveTextBlockHtml,
   resolveTextBlockPlainText,
   type ResolvedChartSeries,
@@ -53,6 +58,47 @@ const toneOptions: PresentationTone[] = ['executive', 'academic', 'sales'];
 
 const formatToneLabel = (tone: PresentationTone) =>
   tone.charAt(0).toUpperCase() + tone.slice(1);
+
+type TablePreview = {
+  columns: string[];
+  rows: string[][];
+  totalRows: number;
+};
+
+const formatTableCellValue = (value: string | number | boolean | null | undefined) => {
+  if (value === null || value === undefined) return '—';
+  const text = String(value).trim();
+  return text.length ? text : '—';
+};
+
+const buildSpreadsheetTablePreview = (
+  model: {
+    columns: string[];
+    rows: Array<Array<string | number | boolean | null>>;
+    kind?: string;
+  },
+): TablePreview | null => {
+  if (model.kind !== 'inserted-source') return null;
+  if (!model.columns.length) return null;
+  const visibleRows = model.rows.filter(hasVisibleTableRow);
+  if (!visibleRows.length) return null;
+  const sampleRows = visibleRows.slice(0, TABLE_SAMPLE_ROW_LIMIT);
+  const columns = model.columns.map((column, index) =>
+    column.trim().length ? column : `Column ${index + 1}`,
+  );
+  return {
+    columns,
+    rows: sampleRows.map((row) => row.map((cell) => formatTableCellValue(cell))),
+    totalRows: visibleRows.length,
+  };
+};
+
+type PreviewContent = {
+  text: string;
+  isChart: boolean;
+  chartSeries: ResolvedChartSeries | null;
+  tablePreview: TablePreview | null;
+};
 
 const PREVIEW_CHART_COLORS = ['#2563eb', '#0f766e', '#f59e0b', '#ef4444', '#22c55e'];
 
@@ -86,6 +132,7 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
     null,
   );
   const [condenseRevisionKey, setCondenseRevisionKey] = useState(0);
+  const [condenseLoadingSlideId, setCondenseLoadingSlideId] = useState<string | null>(null);
   const [hoveredFlowSlideId, setHoveredFlowSlideId] = useState<string | null>(null);
   const [flowAnchorRect, setFlowAnchorRect] = useState<DOMRect | null>(null);
   const [flowTooltipStyle, setFlowTooltipStyle] = useState<{ left: number; top: number } | null>(
@@ -94,6 +141,7 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
   const [previewSlideId, setPreviewSlideId] = useState<string | null>(null);
   const flowTooltipRef = useRef<HTMLSpanElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
+  const condenseRequestRef = useRef<string | null>(null);
   const exportResetTimerRef = useRef<number | null>(null);
   const EXPORT_RESET_MS = 1800;
 
@@ -115,9 +163,11 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
     const activeItem = outlineItems.find(
       (item) => item.slideId === activeCondenseSlideId,
     );
-    if (!activeItem || !activeItem.isDense) {
+    if (!activeItem) {
       setActiveCondenseSlideId(null);
       setCondensePreview(null);
+      setCondenseLoadingSlideId(null);
+      condenseRequestRef.current = null;
     }
   }, [activeCondenseSlideId, outlineItems]);
 
@@ -137,7 +187,7 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
     ? outlineItems.find((item) => item.slideId === hoveredFlowSlideId)
     : null;
   const flowTooltipText = hoveredFlowItem?.flowHint
-    ? `${hoveredFlowItem.flowHint.label} — ${hoveredFlowItem.flowHint.suggestion}`
+    ? `${hoveredFlowItem.flowHint.label} – ${hoveredFlowItem.flowHint.suggestion}`
     : '';
 
   useLayoutEffect(() => {
@@ -188,52 +238,108 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
       .map((line) => line.replace(/^\s*-\s*/, '').trim())
       .filter(Boolean);
 
-  const buildPreviewForSlide = (slideId: string, regenerationKey = 0) => {
-    const preview = buildCondensedSlidePreview(source, slideId, regenerationKey);
-    if (!preview) return null;
-    const override = condensedSlideOverrides[slideId];
-    if (!override || regenerationKey > 0) return preview;
-    return {
-      ...preview,
-      bullets: parseCondensedBullets(override),
-      condensedText: override,
-    };
+  const resetCondensePanel = () => {
+    condenseRequestRef.current = null;
+    setCondenseLoadingSlideId(null);
+    setCondensePreview(null);
+    setCondenseRevisionKey(0);
   };
 
-  const handleOpenCondense = (slideId: string) => {
-    const preview = buildPreviewForSlide(slideId, 0);
-    if (!preview) return;
-    setActiveCondenseSlideId(slideId);
+  const loadCondensePreview = useCallback(
+    async (slideId: string, slideTitle: string, regenerationKey: number) => {
+      const requestId = `${slideId}:${regenerationKey}`;
+      condenseRequestRef.current = requestId;
+      setCondenseLoadingSlideId(slideId);
+      setCondensePreview(null);
+
+      const override = condensedSlideOverrides[slideId];
+      if (override) {
+        const preview: CondensedSlidePreview = {
+          slideId,
+          title: slideTitle,
+          bullets: parseCondensedBullets(override),
+          condensedText: override,
+          origin: 'ai',
+        };
+        if (condenseRequestRef.current === requestId) {
+          setCondensePreview(preview);
+          setCondenseLoadingSlideId(null);
+          condenseRequestRef.current = null;
+        }
+        return preview;
+      }
+
+      try {
+        const preview = await buildCondensedSlidePreview(
+          source,
+          slideId,
+          tone,
+          regenerationKey,
+        );
+        if (!preview) {
+          if (condenseRequestRef.current === requestId) {
+            setActiveCondenseSlideId(null);
+          }
+          return null;
+        }
+        if (condenseRequestRef.current !== requestId) return null;
+        setCondensePreview(preview);
+        return preview;
+      } catch (error) {
+        console.error('[Condense] failed to load preview', error);
+        return null;
+      } finally {
+        if (condenseRequestRef.current === requestId) {
+          setCondenseLoadingSlideId(null);
+          condenseRequestRef.current = null;
+        }
+      }
+    },
+    [condensedSlideOverrides, source, tone],
+  );
+
+  const handleOpenCondense = (item: PresentationOutlineItem) => {
+    const slide = source.map.slides.find((entry) => entry.slideId === item.slideId);
+    if (!slide) return;
+    if (activeCondenseSlideId === slide.slideId) {
+      handleCollapseCondense();
+      return;
+    }
+    setPreviewSlideId(null);
+    setActiveCondenseSlideId(slide.slideId);
     setCondenseRevisionKey(0);
-    setCondensePreview(preview);
+    resetCondensePanel();
+    void loadCondensePreview(slide.slideId, item.title, 0);
   };
 
   const handleRedoCondense = () => {
     if (!activeCondenseSlideId) return;
+    if (condensedSlideOverrides[activeCondenseSlideId]) return;
+    const slide = source.map.slides.find((entry) => entry.slideId === activeCondenseSlideId);
+    const outlineItem = outlineItems.find((item) => item.slideId === activeCondenseSlideId);
+    if (!slide || !outlineItem) return;
     const nextKey = condenseRevisionKey + 1;
-    const preview = buildPreviewForSlide(activeCondenseSlideId, nextKey);
-    if (!preview) return;
     setCondenseRevisionKey(nextKey);
-    setCondensePreview(preview);
+    void loadCondensePreview(slide.slideId, outlineItem.title, nextKey);
   };
 
   const handleAcceptCondense = () => {
     if (!condensePreview) return;
     onApplyCondensation(condensePreview.slideId, condensePreview.condensedText);
     setActiveCondenseSlideId(null);
-    setCondensePreview(null);
+    resetCondensePanel();
   };
 
   const handleRejectCondense = () => {
     if (!activeCondenseSlideId) return;
     onRejectCondensation(activeCondenseSlideId);
     setActiveCondenseSlideId(null);
-    setCondensePreview(null);
+    resetCondensePanel();
   };
 
   const handleCollapseCondense = () => {
     setActiveCondenseSlideId(null);
-    setCondensePreview(null);
+    resetCondensePanel();
   };
 
   const handleClosePreview = () => {
@@ -243,12 +349,15 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
   const normalizeLineBreaks = (text: string) => text.replace(/\r\n?/g, '\n');
   const hasVisibleText = (text: string) => text.replace(/\s/g, '').length > 0;
 
-  const resolvePreviewContent = (slideId: string) => {
+  const resolvePreviewContent = (slideId: string): PreviewContent => {
     const slide = source.map.slides.find((entry) => entry.slideId === slideId);
-    if (!slide) return { text: '', isChart: false, chartSeries: null };
+    if (!slide) {
+      return { text: '', isChart: false, chartSeries: null, tablePreview: null };
+    }
     const blockIds = slide.sourceBlockIds ?? [];
     const parts: string[] = [];
     let chartSeries: ResolvedChartSeries | null = null;
+    let tablePreview: TablePreview | null = null;
 
     blockIds.forEach((blockId) => {
       const textHtml = resolveTextBlockHtml(blockId);
@@ -262,7 +371,7 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
       if (insightBlock) {
         const insight = resolveInsightContent(blockId);
         if (insight?.paragraphs?.length) {
-          parts.push(normalizeLineBreaks(insight.paragraphs.join('\n\n')));
+          parts.push(normalizeLineBreaks(insight.paragraphs.join('\\n\\n')));
         }
         return;
       }
@@ -282,6 +391,22 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
         return;
       }
 
+      const tableModel = resolveSpreadsheetTableModel(blockId);
+      if (tableModel) {
+        if (!tablePreview) {
+          tablePreview = buildSpreadsheetTablePreview(tableModel);
+        }
+        const shouldIncludeTableText =
+          tableModel.kind !== 'inserted-source' || !tablePreview;
+        if (tableModel.columns.length && shouldIncludeTableText) {
+          const tableText = formatTableModelAsPlainText(tableModel);
+          if (tableText) {
+            parts.push(normalizeLineBreaks(tableText));
+          }
+        }
+        return;
+      }
+
       const spreadsheetText = resolveSpreadsheetPlainText(blockId);
       if (spreadsheetText && spreadsheetText.trim()) {
         parts.push(normalizeLineBreaks(spreadsheetText));
@@ -290,27 +415,42 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
 
     if (slide.slideType === 'chart') {
       return {
-        text: 'Chart preview — layout and data will match export.',
+        text: 'Chart preview – layout and data will match export.',
         isChart: true,
         chartSeries,
+        tablePreview: null,
       };
     }
 
-    const combined = parts.filter((text) => hasVisibleText(text)).join('\n\n');
-    if (combined) return { text: combined, isChart: false, chartSeries: null };
-    return { text: '', isChart: false, chartSeries: null };
+    const combined = parts.filter((text) => hasVisibleText(text)).join('\\n\\n');
+    if (combined) {
+      return {
+        text: combined,
+        isChart: false,
+        chartSeries: null,
+        tablePreview,
+      };
+    }
+    return { text: '', isChart: false, chartSeries: null, tablePreview };
   };
 
   const handlePreviewToggle = (slideId: string) => {
-    setPreviewSlideId((prev) => (prev === slideId ? null : slideId));
+    if (previewSlideId === slideId) {
+      setPreviewSlideId(null);
+      return;
+    }
+    setActiveCondenseSlideId(null);
+    resetCondensePanel();
+    setPreviewSlideId(slideId);
   };
+
 
   const exportLabel = (() => {
     switch (exportState) {
       case 'exporting':
         return 'Exporting...';
       case 'exported':
-        return '✓ Exported';
+        return 'Exported';
       case 'error':
         return 'Export failed';
       default:
@@ -367,15 +507,26 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
           </div>
           <ol className="presentation-outline-list">
             {outlineItems.map((item, index) => {
+              const slide = source.map.slides.find(
+                (entry) => entry.slideId === item.slideId,
+              );
               const isCondenseOpen = activeCondenseSlideId === item.slideId;
-              const showCondense = item.isDense;
-              const showPreview = !item.isDense;
+              const allowCondense =
+                Boolean(slide) &&
+                (slide.slideType === 'text' || slide.slideType === 'insight') &&
+                item.isDense &&
+                !item.isRemoved;
+              const showCondense = allowCondense;
+              const showPreview =
+                Boolean(slide) && slide.slideType !== 'chart';
               const showRemoveTooltip = !item.isRemoved;
               const showFlowHint = Boolean(item.flowHint);
               const showPreviewPopover = previewSlideId === item.slideId;
               const previewContent = showPreviewPopover
                 ? resolvePreviewContent(item.slideId)
-                : { text: '', isChart: false, chartSeries: null };
+                : { text: '', isChart: false, chartSeries: null, tablePreview: null };
+              const isTerminalCondensed = Boolean(condensedSlideOverrides[item.slideId]);
+              const condenseLabel = isTerminalCondensed ? 'Condensed' : 'Condense';
               const chartPreviewData =
                 previewContent.isChart && previewContent.chartSeries
                   ? previewContent.chartSeries.labels.map((label, idx) => ({
@@ -426,9 +577,9 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
                         type="button"
                         className="presentation-outline-toggle presentation-tooltip"
                         data-tooltip="Bulletize text-heavy slide"
-                        onClick={() => handleOpenCondense(item.slideId)}
+                        onClick={() => handleOpenCondense(item)}
                       >
-                        Condense
+                        {condenseLabel}
                       </button>
                     )}
                     <button
@@ -465,9 +616,46 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
                         aria-label="Close preview"
                         style={{ position: 'absolute', top: 8, right: 8 }}
                       >
-                        ×
+                        <X size={14} />
                       </button>
-                      {previewContent.isChart ? (
+                      {previewContent.tablePreview ? (
+                        <div className="presentation-table-preview">
+                          <div className="presentation-table-preview-header">
+                            <span className="presentation-table-preview-title">
+                              Spreadsheet preview
+                            </span>
+                            <span className="presentation-table-preview-note">
+                              Showing sample rows (
+                              {previewContent.tablePreview.rows.length} of{' '}
+                              {previewContent.tablePreview.totalRows} total)
+                            </span>
+                          </div>
+                          <div className="presentation-table-preview-scroll">
+                            <table className="presentation-table-preview-table">
+                              <thead>
+                                <tr>
+                                  {previewContent.tablePreview.columns.map((column, columnIndex) => (
+                                    <th key={`column-${columnIndex}`} scope="col">
+                                      {column}
+                                    </th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {previewContent.tablePreview.rows.map((row, rowIndex) => (
+                                  <tr key={`row-${rowIndex}`}>
+                                    {row.map((cell, columnIndex) => (
+                                      <td key={`cell-${rowIndex}-${columnIndex}`}>
+                                        {cell}
+                                      </td>
+                                    ))}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      ) : previewContent.isChart ? (
                         chartPreviewData.length > 0 ? (
                           <div style={{ width: '100%', height: 160 }}>
                             <ResponsiveContainer width="100%" height="100%">
@@ -545,15 +733,19 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
                           </div>
                         )
                       ) : (
-                        previewContent.text
+                        previewContent.text || (
+                          <div className="presentation-preview-empty">
+                            Preview unavailable.
+                          </div>
+                        )
                       )}
                     </div>
                   ) : null}
-                  {isCondenseOpen && condensePreview && (
+                  {isCondenseOpen && (
                     <div className="presentation-condense-panel">
                       <div className="presentation-condense-header">
                         <div className="presentation-condense-title">
-                          {condensePreview.title}
+                          {condensePreview?.title}
                         </div>
                         <button
                           type="button"
@@ -561,42 +753,59 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
                           onClick={handleCollapseCondense}
                           aria-label="Collapse condensed preview"
                         >
-                          ×
+                          <X size={14} />
                         </button>
                       </div>
-                      <ul className="presentation-condense-list">
-                        {condensePreview.bullets.map((bullet, bulletIndex) => (
-                          <li
-                            key={`${condensePreview.slideId}-${bulletIndex}`}
-                            className="presentation-condense-item"
-                          >
-                            {bullet}
-                          </li>
-                        ))}
-                      </ul>
-                      <div className="presentation-condense-actions">
-                        <button
-                          type="button"
-                          className="presentation-condense-action is-primary"
-                          onClick={handleAcceptCondense}
-                        >
-                          Accept
-                        </button>
-                        <button
-                          type="button"
-                          className="presentation-condense-action"
-                          onClick={handleRedoCondense}
-                        >
-                          Redo
-                        </button>
-                        <button
-                          type="button"
-                          className="presentation-condense-action"
-                          onClick={handleRejectCondense}
-                        >
-                          Reject
-                        </button>
-                      </div>
+                      {condenseLoadingSlideId === item.slideId ? (
+                        <div className="presentation-condense-loading presentation-condense-loading--status">
+                          <span>
+                            Generating
+                            <span className="presentation-condense-dots" aria-hidden="true" />
+                          </span>
+                        </div>
+                      ) : condensePreview && condensePreview.slideId === item.slideId ? (
+                        <>
+                          <ul className="presentation-condense-list">
+                            {condensePreview.bullets.map((bullet, bulletIndex) => (
+                              <li
+                                key={`${condensePreview.slideId}-${bulletIndex}`}
+                                className="presentation-condense-item"
+                              >
+                                {bullet}
+                              </li>
+                            ))}
+                          </ul>
+                          {!isTerminalCondensed && (
+                            <div className="presentation-condense-actions">
+                              <button
+                                type="button"
+                                className="presentation-condense-action is-primary"
+                                onClick={handleAcceptCondense}
+                              >
+                                Accept
+                              </button>
+                              <button
+                                type="button"
+                                className="presentation-condense-action"
+                                onClick={handleRedoCondense}
+                              >
+                                Redo
+                              </button>
+                              <button
+                                type="button"
+                                className="presentation-condense-action"
+                                onClick={handleRejectCondense}
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="presentation-condense-loading">
+                          Condensed content unavailable.
+                        </div>
+                      )}
                     </div>
                   )}
                 </li>
@@ -652,3 +861,4 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
     </aside>
   );
 };
+

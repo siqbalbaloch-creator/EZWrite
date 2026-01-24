@@ -9,9 +9,12 @@ import {
   resolveInsightBlock,
   resolveInsightContent,
   resolveSpreadsheetPlainText,
+  resolveSpreadsheetTableModel,
+  formatTableModelAsPlainText,
   resolveTextBlockHtml,
   resolveTextBlockPlainText,
 } from './presentationContentRegistry';
+import { aiProvider } from './aiProvider';
 
 export type PresentationTone = 'executive' | 'academic' | 'sales';
 
@@ -64,6 +67,7 @@ export type CondensedSlidePreview = {
   title: string;
   bullets: string[];
   condensedText: string;
+  origin: 'ai' | 'sample';
 };
 
 const BLOCK_TITLE_TOKENS = new Set([
@@ -123,6 +127,26 @@ const BODY_LINE_SPACING = 1.22;
 const INSIGHT_LINE_SPACING = 1.18;
 const MAX_BULLETS_PER_SLIDE = 5;
 const BULLET_MAX_LINES = 2;
+
+const AI_TEXT_CHAR_LIMIT = 3800;
+const AI_MAX_TOKENS = 500;
+const AI_TEMPERATURE = 0.45;
+export const TABLE_SAMPLE_ROW_LIMIT = 5;
+
+const isTableCellPopulated = (value: string | number | boolean | null) => {
+  if (value === null || value === undefined) return false;
+  if (typeof value === 'string') return value.trim().length > 0;
+  return true;
+};
+
+export const hasVisibleTableRow = (row: Array<string | number | boolean | null>) =>
+  row.some((value) => isTableCellPopulated(value));
+
+const TONE_INSTRUCTIONS: Record<PresentationTone, string> = {
+  executive: 'a concise, action-oriented executive summary tone',
+  academic: 'a formal, precise academic tone with clarity and nuance',
+  sales: 'a persuasive, benefit-driven sales tone focused on outcomes',
+};
 
 const estimateCharsPerLine = (fontSize: number) => {
   const widthPoints = BODY_WIDTH * POINTS_PER_INCH;
@@ -262,6 +286,98 @@ const buildBulletPreviewText = (
   return trimmed;
 };
 
+const parseAIBullets = (text: string) =>
+  text
+    .split(/\n+/)
+    .map((line) => line.replace(/^\s*[-*_•]+\s*/, '').trim())
+    .filter(Boolean)
+    .slice(0, MAX_BULLETS_PER_SLIDE);
+
+const buildAiCondensePrompt = (
+  title: string,
+  text: string,
+  tone: PresentationTone,
+  regenerationKey: number,
+) => {
+  const toneInstruction = TONE_INSTRUCTIONS[tone];
+  const regenHint =
+    regenerationKey > 0
+      ? `This is regeneration attempt #${regenerationKey}. Please provide fresh wording while keeping the meaning.`
+      : 'Provide a concise, high-impact summary.';
+  return `
+Slide title: ${title}
+Tone: ${toneInstruction}
+
+${regenHint}
+
+Summarize the slide content below into 3-5 concise bullet points. Each bullet must start with "- " and stay under 140 characters. Provide only the bullet list, no explanations.
+
+Slide content:
+${text}
+`;
+};
+
+const buildAiCondensedBullets = async (
+  text: string,
+  title: string,
+  tone: PresentationTone,
+  regenerationKey: number,
+  fontSize: number,
+) => {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  const snippet =
+    trimmed.length > AI_TEXT_CHAR_LIMIT
+      ? `${trimmed.slice(0, AI_TEXT_CHAR_LIMIT).trim()}`
+      : trimmed;
+  const prompt = buildAiCondensePrompt(title, snippet, tone, regenerationKey);
+
+  try {
+    const response = await aiProvider.runPrompt(prompt, {
+      temperature: AI_TEMPERATURE,
+      maxTokens: AI_MAX_TOKENS,
+    });
+    const bullets = parseAIBullets(response);
+    if (bullets.length) return bullets;
+  } catch (error) {
+    console.warn('[Condense] AI prompt failed:', error);
+  }
+
+  return buildBulletPreviewText(text, fontSize, regenerationKey);
+};
+
+const formatTableValue = (value: string | number | boolean | null) => {
+  if (value === null || value === undefined) return '';
+  return String(value);
+};
+
+const buildTableSampleBullets = (slide: PresentationSlide) => {
+  const blockIds = slide.sourceBlockIds ?? [];
+  for (const blockId of blockIds) {
+    const tableModel = resolveSpreadsheetTableModel(blockId);
+    if (!tableModel || !tableModel.columns.length) continue;
+    const visibleRows = tableModel.rows.filter(hasVisibleTableRow);
+    if (!visibleRows.length) continue;
+    const sampleRows = visibleRows.slice(0, TABLE_SAMPLE_ROW_LIMIT);
+    const columnNames = tableModel.columns.join(', ');
+    const columnBullet = `Columns: ${columnNames}`;
+    const rowBullets = sampleRows.map((row, rowIndex) => {
+      const cellDetails = row
+        .map((value, colIndex) => {
+          const columnName =
+            tableModel.columns[colIndex] ?? `Column ${colIndex + 1}`;
+          const cellText = formatTableValue(value).trim() || '—';
+          return `${columnName}: ${cellText}`;
+        })
+        .join(', ');
+      return `Row ${rowIndex + 1}: ${cellDetails}`;
+    });
+    const summaryBullet = `Showing sample rows (${sampleRows.length} of ${visibleRows.length} total).`;
+    return [columnBullet, ...rowBullets, summaryBullet];
+  }
+  return [];
+};
+
 const joinBulletsAsPlainText = (bullets: string[]) =>
   bullets.map((bullet) => `- ${bullet}`).join('\n');
 
@@ -307,6 +423,18 @@ const resolveSlideBodyText = (slide: PresentationSlide) => {
 
     const chartBlock = resolveChartBlock(blockId);
     if (chartBlock) {
+      return;
+    }
+
+    const tableModel = resolveSpreadsheetTableModel(blockId);
+    if (tableModel) {
+      if (tableModel.kind === 'inserted-source') {
+        console.info('TableSlideModel — inserted-source');
+      }
+      const tableText = formatTableModelAsPlainText(tableModel);
+      if (tableText) {
+        parts.push(normalizeLineBreaks(tableText));
+      }
       return;
     }
 
@@ -710,28 +838,59 @@ export const buildPresentationOutlineItems = (
   });
 };
 
-export const buildCondensedSlidePreview = (
+export const buildCondensedSlidePreview = async (
   source: PresentationPreviewSource,
   slideId: string,
+  tone: PresentationTone,
   regenerationKey = 0,
-): CondensedSlidePreview | null => {
+): Promise<CondensedSlidePreview | null> => {
   const slide = source.map.slides.find((entry) => entry.slideId === slideId);
   if (!slide) return null;
   const typeLabel = getSlideTypeLabel(slide);
   const title = slide.title?.trim() || typeLabel;
-  const text = resolveSlideBodyText(slide);
-  const isInsight = slide.slideType === 'insight';
-  const isAppendix = slide.slideType === 'data' || slide.importance === 'appendix';
-  const fontSize = isInsight
-    ? INSIGHT_FONT_SIZE
-    : isAppendix
-      ? APPENDIX_BODY_FONT_SIZE
-      : BODY_FONT_SIZE;
-  const bullets = buildBulletPreviewText(text, fontSize, regenerationKey);
-  return {
-    slideId: slide.slideId,
-    title,
-    bullets,
-    condensedText: bullets.length ? joinBulletsAsPlainText(bullets) : '',
-  };
+
+  if (slide.slideType === 'chart') {
+    return null;
+  }
+
+  if (slide.slideType === 'text' || slide.slideType === 'insight') {
+    const text = resolveSlideBodyText(slide);
+    if (!hasVisibleText(text)) return null;
+    const isInsight = slide.slideType === 'insight';
+    const isAppendix = slide.slideType === 'data' || slide.importance === 'appendix';
+    const fontSize = isInsight
+      ? INSIGHT_FONT_SIZE
+      : isAppendix
+        ? APPENDIX_BODY_FONT_SIZE
+        : BODY_FONT_SIZE;
+    const bullets = await buildAiCondensedBullets(
+      text,
+      title,
+      tone,
+      regenerationKey,
+      fontSize,
+    );
+    if (!bullets.length) return null;
+    return {
+      slideId: slide.slideId,
+      title,
+      bullets,
+      condensedText: joinBulletsAsPlainText(bullets),
+      origin: 'ai',
+    };
+  }
+
+  if (slide.slideType === 'data') {
+    const bullets = buildTableSampleBullets(slide);
+    if (!bullets.length) return null;
+    return {
+      slideId: slide.slideId,
+      title,
+      bullets,
+      condensedText: joinBulletsAsPlainText(bullets),
+      origin: 'sample',
+    };
+  }
+
+  return null;
 };

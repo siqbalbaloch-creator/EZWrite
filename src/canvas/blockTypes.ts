@@ -191,7 +191,7 @@ export type BlockRendererOptions = {
     blockId: string,
     updates: Partial<ChartBlock> | ((block: ChartBlock) => ChartBlock),
   ) => void;
-  onSpreadsheetInsertSource?: (sourceId: string) => void;
+  onSpreadsheetInsertSource?: (sourceId: string) => string | null;
   onDerivedTableTitleChange?: (blockId: string, title: string) => void;
   onDerivedTableSourceNavigate?: (
     blockId: string,

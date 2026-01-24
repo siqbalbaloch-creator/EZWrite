@@ -62,6 +62,9 @@ interface SpreadsheetState {
   // Selection state
   selectedCells: Set<string>;
   activeCell: string | null;
+  selectedColumnId: string | null;
+  selectedColumnIds: string[];
+  columnHeaderColors: Record<string, string>;
   
   // Grid dimensions
   rows: number;
@@ -106,6 +109,9 @@ interface SpreadsheetState {
   clearSelection: () => void;
   
   setActiveCell: (cellId: string) => void;
+  setSelectedColumnId: (id: string | null) => void;
+  setSelectedColumnIds: (ids: string[]) => void;
+  setColumnHeaderColor: (columnId: string, color: string | null) => void;
   
   setColumnWidth: (col: number, width: number) => void;
   setRowHeight: (row: number, height: number) => void;
@@ -623,6 +629,9 @@ const createInternalSpreadsheetStore = () => create<SpreadsheetState>((set, get)
   fillMenu: null,
   activeSurfaceId: null,
   activeTableId: null,
+  selectedColumnId: null,
+  selectedColumnIds: [],
+  columnHeaderColors: {},
   
   initFormulaEngine: () => {
     try {
@@ -889,6 +898,26 @@ const createInternalSpreadsheetStore = () => create<SpreadsheetState>((set, get)
   
   setActiveCell: (cellId) => {
     set({ activeCell: cellId });
+  },
+  
+  setSelectedColumnId: (id) => {
+    set({ selectedColumnId: id });
+  },
+
+  setSelectedColumnIds: (ids) => {
+    set({ selectedColumnIds: ids });
+  },
+
+  setColumnHeaderColor: (columnId, color) => {
+    set((state) => {
+      const next = { ...state.columnHeaderColors };
+      if (color) {
+        next[columnId] = color;
+      } else {
+        delete next[columnId];
+      }
+      return { columnHeaderColors: next };
+    });
   },
   
   setColumnWidth: (col, width) => {

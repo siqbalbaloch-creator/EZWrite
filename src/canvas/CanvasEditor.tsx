@@ -1,14 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { Document } from '../stores/editorStore';
 import { useDataStoreStore } from '../stores/dataStoreStore';
-import { useSourceRegistryStore } from '../stores/sourceRegistryStore';
+import { SourceColumnType, useSourceRegistryStore } from '../stores/sourceRegistryStore';
 import {
   useSpreadsheetStore,
   parseCellId,
   getCellId,
   createSpreadsheetStore,
 } from '../stores/spreadsheetStore';
-import type { TableData } from '../models/dataStore';
+import {
+  createColumnSchema,
+  type TableData,
+  type ColumnSchema,
+  type RowData,
+  type CellValue,
+  type Cell,
+  type ColumnType,
+} from '../models/dataStore';
 import { getSpreadsheetStoreByBlockId } from './SpreadsheetStoreProvider';
 import { ContextAnalyzer } from '../commandPalette/context/ContextAnalyzer';
 import { getSuggestions, type Suggestion } from '../commandPalette/suggestions/AISuggestionGenerator';
@@ -32,11 +40,15 @@ import { buildPresentationMap, type PresentationMap } from '../Services/presenta
 import { buildPresentationExportModel } from '../Services/presentationExportModel';
 import type { PresentationPreviewSource } from '../Services/presentationPreviewState';
 import {
-  clearTextContent,
   clearSpreadsheetContent,
+  clearSpreadsheetTableModel,
+  clearTextContent,
   convertHtmlToPlainText,
-  registerTextContent,
+  formatTableModelAsPlainText,
   registerSpreadsheetContent,
+  registerSpreadsheetTableModel,
+  registerTextContent,
+  type SpreadsheetTableModel,
 } from '../Services/presentationContentRegistry';
 import type {
   BaseBlock,
@@ -130,6 +142,33 @@ const AGGREGATE_SUGGESTIONS: Record<
     fn: 'COUNT',
     description: 'Insert a COUNT formula for the current selection.',
   },
+};
+
+const mapSourceColumnType = (type?: SourceColumnType): ColumnType => {
+  switch (type) {
+    case 'number':
+    case 'percent':
+      return 'number';
+    case 'currency':
+      return 'currency';
+    case 'date':
+      return 'date';
+    case 'text':
+    default:
+      return 'string';
+  }
+};
+
+const buildCellsFromRowData = (rows: RowData[], columns: ColumnSchema[]) => {
+  const cells: Record<string, Cell> = {};
+  rows.forEach((row, rowIndex) => {
+    columns.forEach((column, columnIndex) => {
+      const value = row.values?.[column.id];
+      if (value === undefined || value === null) return;
+      cells[getCellId(rowIndex, columnIndex)] = { value };
+    });
+  });
+  return cells;
 };
 
 const collapseSpaces = (value: string) => value.replace(/\s+/g, ' ').trim();
@@ -356,59 +395,6 @@ const buildTextSignature = (text: string) => {
 const normalizeCellText = (value: unknown) => {
   if (value === null || value === undefined) return '';
   return String(value);
-};
-
-const buildGridPlainText = (
-  rows: number,
-  cols: number,
-  getValue: (row: number, col: number) => string,
-) => {
-  let maxRow = -1;
-  let maxCol = -1;
-  for (let r = 0; r < rows; r += 1) {
-    for (let c = 0; c < cols; c += 1) {
-      const value = getValue(r, c);
-      if (value.trim()) {
-        maxRow = Math.max(maxRow, r);
-        maxCol = Math.max(maxCol, c);
-      }
-    }
-  }
-  if (maxRow < 0 || maxCol < 0) return '';
-
-  const lines: string[] = [];
-  for (let r = 0; r <= maxRow; r += 1) {
-    const rowValues: string[] = [];
-    for (let c = 0; c <= maxCol; c += 1) {
-      rowValues.push(getValue(r, c));
-    }
-    lines.push(rowValues.join(' | '));
-  }
-  return lines.join('\n');
-};
-
-const buildTablePlainText = (table: TableData) => {
-  const columns = table.columns ?? [];
-  const rows = table.rowData ?? [];
-  if (rows.length > 0 && columns.length > 0) {
-    return buildGridPlainText(rows.length, columns.length, (row, col) => {
-      const rowEntry = rows[row];
-      const columnId = columns[col]?.id;
-      const value = rowEntry && columnId ? rowEntry.values?.[columnId] : undefined;
-      if (value !== undefined && value !== null) {
-        return normalizeCellText(value);
-      }
-      const cellId = getCellId(row, col);
-      const fallback = table.cells?.[cellId]?.value ?? null;
-      return normalizeCellText(fallback);
-    });
-  }
-
-  return buildGridPlainText(table.rows, table.cols, (row, col) => {
-    const cellId = getCellId(row, col);
-    const value = table.cells?.[cellId]?.value ?? null;
-    return normalizeCellText(value);
-  });
 };
 
 interface CanvasEditorProps {
@@ -999,7 +985,6 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const hasDataStore = useDataStoreStore((s) => Boolean(s.dataStore));
   const createTableData = useDataStoreStore((s) => s.createTableData);
   const updateCellValue = useDataStoreStore((s) => s.updateCellValue);
-  const updateColumnSchema = useDataStoreStore((s) => s.updateColumnSchema);
   const subscribeToData = useDataStoreStore((s) => s.subscribeToData);
   const getSource = useSourceRegistryStore((s) => s.getSource);
   const variantMode = audienceVariant ?? DEFAULT_AUDIENCE_VARIANT;
@@ -1218,27 +1203,70 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             registerTextContent(block.id, { title: '', paragraphs: [plainText] });
             return;
           }
-            if (block.type === 'spreadsheet') {
-              const spreadsheetBlock = block as SpreadsheetViewBlock;
-              const store = getSpreadsheetStoreByBlockId(spreadsheetBlock.id);
-              let plainText = '';
-              const table = getTable(spreadsheetBlock.tableId);
-              if (table) {
-                plainText = buildTablePlainText(table);
-              }
-              if (!plainText && store) {
-                const sheetState = store.getState();
-                plainText = buildGridPlainText(sheetState.rows, sheetState.cols, (row, col) => {
-                  const cellId = getCellId(row, col);
-                  const value = sheetState.getCell(cellId)?.value;
-                  return normalizeCellText(value);
-                });
-              }
-              const signature = buildTextSignature(plainText);
-              nextSignatures[block.id] = signature;
-            if (textHydrationSignaturesRef.current[block.id] === signature) return;
-            registerSpreadsheetContent(block.id, plainText);
-          }
+      if (block.type === 'spreadsheet') {
+        const spreadsheetBlock = block as SpreadsheetViewBlock;
+        const store = getSpreadsheetStoreByBlockId(spreadsheetBlock.id);
+        const table = getTable(spreadsheetBlock.tableId);
+
+        const buildModelFromDataTable = (tableData: TableData): SpreadsheetTableModel => {
+          const columns =
+            (tableData.columns ?? []).map((column, index) => column.name?.trim() || `Column ${index + 1}`);
+          const columnIds = (tableData.columns ?? []).map((column) => column.id);
+          const rows =
+            tableData.rowData?.length
+              ? tableData.rowData.map((row) =>
+                  columnIds.map((columnId) => row.values?.[columnId] ?? null),
+                )
+              : Array.from({ length: tableData.rows }, (_, rowIndex) =>
+                  columnIds.length
+                    ? columnIds.map((columnId, columnIndex) => {
+                        const cellId = getCellId(rowIndex, columnIndex);
+                        return tableData.cells?.[cellId]?.value ?? null;
+                      })
+                    : [],
+                );
+          return {
+            kind: 'inserted-source',
+            columns: columns.length ? columns : Array.from(
+              { length: tableData.cols },
+              (_, index) => `Column ${index + 1}`,
+            ),
+            rows,
+            sourceRange: tableData.name ?? undefined,
+          };
+        };
+
+        const buildModelFromSheetState = (sheetState: any): SpreadsheetTableModel => {
+          const columnCount = Math.max(sheetState.cols ?? 0, 1);
+          const rowCount = Math.max(sheetState.rows ?? 0, 1);
+          const columns = Array.from({ length: columnCount }, (_, index) => `Column ${index + 1}`);
+          const rows = Array.from({ length: rowCount }, (_, rowIndex) =>
+            columns.map((_, colIndex) => {
+              const cellId = getCellId(rowIndex, colIndex);
+              const cell = sheetState.getCell?.(cellId);
+              return cell?.value ?? null;
+            }),
+          );
+          return {
+            kind: 'inserted-source',
+            columns,
+            rows,
+            sourceRange: sheetState.activeSheetId ?? undefined,
+          };
+        };
+
+        const tableModel =
+          table ? buildModelFromDataTable(table) : store ? buildModelFromSheetState(store.getState()) : null;
+
+        if (tableModel) {
+          const tableText = formatTableModelAsPlainText(tableModel);
+          const signature = buildTextSignature(tableText);
+          nextSignatures[block.id] = signature;
+          if (textHydrationSignaturesRef.current[block.id] === signature) return;
+          registerSpreadsheetTableModel(block.id, tableModel);
+          registerSpreadsheetContent(block.id, tableText);
+        }
+      }
         });
       });
 
@@ -1246,6 +1274,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         if (!nextSignatures[blockId]) {
           clearTextContent(blockId);
           clearSpreadsheetContent(blockId);
+          clearSpreadsheetTableModel(blockId);
         }
       });
 
@@ -1389,18 +1418,68 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     [clearActiveSpreadsheetSelection, handleCancelPreview, recordInteraction],
   );
 
+  const findCanvasSectionForBlock = useCallback(
+    (blockId: string | null) => {
+      if (!blockId) return null;
+      for (const section of canvasState.sections) {
+        const index = section.blocks.findIndex((block) => block.id === blockId);
+        if (index !== -1) {
+          return { sectionId: section.id, index };
+        }
+      }
+      return null;
+    },
+    [canvasState.sections],
+  );
+
+  const refreshActiveSourceMeta = useCallback(
+    (blockId: string | null) => {
+      if (!blockId) {
+        setActiveSourceMeta(null);
+        return;
+      }
+      const location = findCanvasSectionForBlock(blockId);
+      if (!location) {
+        setActiveSourceMeta(null);
+        return;
+      }
+      const section = canvasState.sections.find((item) => item.id === location.sectionId);
+      if (!section) {
+        setActiveSourceMeta(null);
+        return;
+      }
+      const block = section.blocks[location.index];
+      if (block?.type === 'spreadsheet') {
+        const spreadsheetBlock = block as SpreadsheetViewBlock;
+        if (spreadsheetBlock.tableId) {
+          const table = getTable(spreadsheetBlock.tableId);
+          setActiveSourceMeta({
+            sourceId: spreadsheetBlock.tableId,
+            schemaVersionId: table?.version?.toString(),
+            label: table?.name ?? 'Spreadsheet',
+          });
+          return;
+        }
+      }
+      setActiveSourceMeta(null);
+    },
+    [canvasState.sections, findCanvasSectionForBlock, getTable, setActiveSourceMeta],
+  );
+
   const handleBlockFocusIn = useCallback(
     (blockId: string) => {
       recordInteraction(blockId);
+      refreshActiveSourceMeta(blockId);
     },
-    [recordInteraction],
+    [recordInteraction, refreshActiveSourceMeta],
   );
 
   const handleBlockFocus = useCallback(
     (blockId: string) => {
       recordInteraction(blockId);
+      refreshActiveSourceMeta(blockId);
     },
-    [recordInteraction],
+    [recordInteraction, refreshActiveSourceMeta],
   );
 
   const derivedSources = useMemo(() => {
@@ -1427,7 +1506,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     clearActiveSpreadsheetSelection();
     setTextContext(null);
     handleCancelPreview();
-  }, [clearActiveSpreadsheetSelection, handleCancelPreview]);
+    setActiveSourceMeta(null);
+  }, [clearActiveSpreadsheetSelection, handleCancelPreview, setActiveSourceMeta]);
 
   const handleApplyPreview = useCallback(() => {
     if (pendingAggregate && aggregateHandler) {
@@ -1637,20 +1717,6 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const handleTitleChange = (sectionId: string, title: string) => {
     dispatch({ type: 'UPDATE_SECTION_TITLE', sectionId, title });
   };
-
-  const findCanvasSectionForBlock = useCallback(
-    (blockId: string | null) => {
-      if (!blockId) return null;
-      for (const section of canvasState.sections) {
-        const index = section.blocks.findIndex((block) => block.id === blockId);
-        if (index !== -1) {
-          return { sectionId: section.id, index };
-        }
-      }
-      return null;
-    },
-    [canvasState.sections],
-  );
 
   const handleTextBlockContentChange = useCallback(
     (blockId: string, content: string) => {
@@ -1919,81 +1985,123 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     }
     if (block) {
       dispatch({ type: 'ADD_BLOCK', sectionId, block });
+      if (block.type === 'spreadsheet') {
+        const spreadsheetBlock = block as SpreadsheetViewBlock;
+        if (spreadsheetBlock.tableId) {
+          const table = getTable(spreadsheetBlock.tableId);
+          setActiveSourceMeta({
+            sourceId: spreadsheetBlock.tableId,
+            schemaVersionId: table?.version?.toString(),
+            label: table?.name ?? 'Spreadsheet',
+          });
+        }
+      }
     }
   };
 
+  const updateDataStore = useDataStoreStore((s) => s.updateData);
+
   const handleSpreadsheetInsertSource = useCallback(
     (sectionId: string, blockId: string, sourceId: string) => {
-      if (!hasDataStore || !sourceId) return;
+      if (!hasDataStore || !sourceId) return 'Source is unavailable.';
       const source = getSource(sourceId);
-      if (!source) return;
-
-      const rowCount = Math.max(source.rows.length, 1);
-      const columnCount = Math.max(source.columns.length, 1);
-      const tableData = createTableData(
-        `${source.name || 'Source'} ${Date.now()}`,
-        rowCount,
-        columnCount,
-      );
-      const tableId = tableData.id;
-      const columns = tableData.columns ?? [];
-
-      columns.forEach((column, index) => {
-        const mapping = source.mapping[index];
-        const derivedName =
-          mapping?.mappedName?.trim() ||
-          mapping?.sourceName?.trim() ||
-          source.columns[index]?.trim() ||
-          `Column ${index + 1}`;
-        updateColumnSchema(tableId, column.id, { name: derivedName });
-      });
-
-      const rows = tableData.rowData ?? [];
-      rows.forEach((row, rowIndex) => {
-        const sourceRow = source.rows[rowIndex] ?? [];
-        columns.forEach((column, columnIndex) => {
-          const value = sourceRow[columnIndex];
-          updateCellValue(tableId, row.id, column.id, value ?? '');
-        });
-      });
-
-      const newBlock: SpreadsheetViewBlock = {
-        id: generateBlockId(),
-        type: 'spreadsheet',
-        tableId,
-      };
+      if (!source) return 'Source not found.';
 
       const location = findCanvasSectionForBlock(blockId);
-      const targetSection =
-        (location &&
-          canvasState.sections.find((section) => section.id === location.sectionId)) ||
-        canvasState.sections.find((section) => section.id === sectionId) ||
-        canvasState.sections[0];
-      if (!targetSection) return;
-      const insertIndex = location ? location.index + 1 : targetSection.blocks.length;
+      if (!location) return 'Target spreadsheet block not found.';
+      const section =
+        canvasState.sections.find((section) => section.id === location.sectionId) ||
+        canvasState.sections.find((section) => section.id === sectionId);
+      if (!section) return 'Target section missing.';
+      const block = section.blocks[location.index];
+      if (!block || block.type !== 'spreadsheet') return 'Target block is not a spreadsheet.';
+      const spreadsheetBlock = block as SpreadsheetViewBlock;
+      if (!spreadsheetBlock.tableId) return 'Spreadsheet table is not initialized.';
+      const table = getTable(spreadsheetBlock.tableId);
+      if (!table) return 'Unable to access spreadsheet data.';
 
-      dispatch({
-        type: 'INSERT_BLOCK',
-        sectionId: targetSection.id,
-        block: newBlock,
-        index: insertIndex,
+      const mapping = source.mapping || [];
+      if (!mapping.length) return 'Source mapping is incomplete.';
+      const columnCount = Math.max(mapping.length, 1);
+      const existingColumns = table.columns || [];
+      const nextColumns: ColumnSchema[] = [];
+      for (let index = 0; index < columnCount; index += 1) {
+        const mappingEntry = mapping[index];
+        const derivedName =
+          mappingEntry?.mappedName?.trim() ||
+          mappingEntry?.sourceName?.trim() ||
+          source.columns[index]?.trim() ||
+          `Column ${index + 1}`;
+        const columnType = mapSourceColumnType(mappingEntry?.type);
+        if (index < existingColumns.length) {
+          nextColumns.push({
+            ...existingColumns[index],
+            name: derivedName,
+            type: columnType,
+          });
+        } else {
+          nextColumns.push(createColumnSchema(derivedName, columnType));
+        }
+      }
+
+      const rawRows = source.rows.length > 0 ? source.rows : [[]];
+      const nextRowData: RowData[] = rawRows.map((rowValues, rowIndex) => {
+        const existingRow = table.rowData?.[rowIndex];
+        const rowId =
+          existingRow?.id ??
+          `row_${spreadsheetBlock.tableId}_${Date.now()}_${rowIndex}_${Math.random()
+            .toString(36)
+            .slice(2, 6)}`;
+        const values: Record<string, CellValue> = {};
+        nextColumns.forEach((column, columnIndex) => {
+          values[column.id] = rowValues[columnIndex] ?? '';
+        });
+        return { id: rowId, values };
       });
+
+      updateDataStore(spreadsheetBlock.tableId, (current) => {
+        const base = current ?? table;
+        if (!base) return null;
+        return {
+          ...base,
+          columns: nextColumns,
+          cols: nextColumns.length,
+          rowData: nextRowData,
+          rows: nextRowData.length,
+          cells: buildCellsFromRowData(nextRowData, nextColumns),
+          name: source.name || base.name,
+          version: (base.version || 1) + 1,
+        };
+      });
+
+      const tableModel: SpreadsheetTableModel = {
+        kind: 'inserted-source',
+        columns: nextColumns.map(
+          (column, index) => column.name?.trim() || `Column ${index + 1}`,
+        ),
+        rows: nextRowData.map((rowEntry) =>
+          nextColumns.map((column) => rowEntry.values?.[column.id] ?? null),
+        ),
+        sourceRange: source.snapshot.sheetName,
+      };
+      registerSpreadsheetTableModel(spreadsheetBlock.id, tableModel);
+
       setActiveSourceMeta({
-        sourceId: source.id,
+        sourceId: spreadsheetBlock.tableId,
         schemaVersionId: source.schemaVersionId,
         label: source.name,
       });
+
+      return null;
     },
     [
       hasDataStore,
-      createTableData,
-      updateColumnSchema,
-      updateCellValue,
-      generateBlockId,
       canvasState.sections,
-      dispatch,
       findCanvasSectionForBlock,
       getSource,
+      getTable,
+      setActiveSourceMeta,
+      updateDataStore,
     ],
   );
 

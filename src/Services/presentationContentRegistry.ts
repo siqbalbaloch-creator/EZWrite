@@ -214,6 +214,54 @@ export const resolveSpreadsheetBlock = (
   return block as SpreadsheetViewBlock;
 };
 
+export type SpreadsheetTableModel = {
+  kind: 'inserted-source' | 'derived';
+  columns: string[];
+  rows: Array<Array<string | number | boolean | null>>;
+  sourceRange?: string;
+};
+
+const spreadsheetTableIndex = new Map<string, SpreadsheetTableModel>();
+
+export const registerSpreadsheetTableModel = (
+  blockId: string,
+  model: SpreadsheetTableModel | null,
+) => {
+  if (!assertValidBlockId(blockId, 'registerSpreadsheetTableModel')) return;
+  if (model === null) {
+    spreadsheetTableIndex.delete(blockId);
+    return;
+  }
+  spreadsheetTableIndex.set(blockId, model);
+};
+
+export const clearSpreadsheetTableModel = (blockId: string) => {
+  if (!assertValidBlockId(blockId, 'clearSpreadsheetTableModel')) return;
+  spreadsheetTableIndex.delete(blockId);
+};
+
+export const resolveSpreadsheetTableModel = (
+  blockId: string,
+): SpreadsheetTableModel | null => {
+  if (!assertValidBlockId(blockId, 'resolveSpreadsheetTableModel')) return null;
+  return spreadsheetTableIndex.get(blockId) ?? null;
+};
+
+const stringifyTableCell = (value: string | number | boolean | null) => {
+  if (value === null || value === undefined) return '';
+  return String(value);
+};
+
+export const formatTableModelAsPlainText = (model: SpreadsheetTableModel) => {
+  if (!model.columns.length) return '';
+  const headerLine = model.columns.join(' | ');
+  const rowLines = model.rows
+    .map((row) => row.map((value) => stringifyTableCell(value)).join(' | '))
+    .filter((line) => line.trim());
+  const lines = [headerLine, ...rowLines].filter((line) => line.trim());
+  return lines.join('\n');
+};
+
 export const resolveInsightBlock = (blockId: string): InsightBlock | null => {
   if (!assertValidBlockId(blockId, 'resolveInsightBlock')) return null;
   const block = blockIndex.get(blockId);

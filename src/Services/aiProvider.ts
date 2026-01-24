@@ -206,18 +206,44 @@ DO NOT regenerate. DO NOT rewrite. JUST EDIT THE SPECIFIC PART.`;
     count: number = 3
   ): Promise<string[]> {
     const { service, type } = this.getActiveService();
-    console.log(`🎨 Generating ${count} alternatives with ${type}`);
+    console.log(`ðŸŽ¨ Generating ${count} alternatives with ${type}`);
     
     try {
       return await service.generateAlternatives(text, count);
     } catch (error) {
-      console.error(`❌ ${type} generate alternatives failed:`, error);
+      console.error(`âŒ ${type} generate alternatives failed:`, error);
       
       if (type === 'claude') {
-        console.log('🔄 Falling back to OpenAI for alternatives');
+        console.log('ðŸ”„ Falling back to OpenAI for alternatives');
         return await openAIService.generateAlternatives(text, count);
       }
       
+      throw error;
+    }
+  }
+  // -------------------------------------------------------------------
+  // Run prompt (shared utility)
+  // -------------------------------------------------------------------
+  async runPrompt(
+    prompt: string,
+    options?: { temperature?: number; maxTokens?: number },
+  ): Promise<string> {
+    const { service, type } = this.getActiveService();
+    try {
+      return await service.runPrompt(
+        prompt,
+        options?.temperature ?? 0.4,
+        options?.maxTokens ?? 600,
+      );
+    } catch (error) {
+      console.error(`âŒ ${type} runPrompt failed:`, error);
+      if (type === 'claude') {
+        return await openAIService.runPrompt(
+          prompt,
+          options?.temperature ?? 0.4,
+          options?.maxTokens ?? 600,
+        );
+      }
       throw error;
     }
   }

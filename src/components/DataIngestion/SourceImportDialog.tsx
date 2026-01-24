@@ -65,11 +65,13 @@ type FileState = Awaited<ReturnType<typeof parseSourceFile>>;
 interface SourceImportDialogProps {
   isOpen: boolean;
   onClose: () => void;
+  onInsertSource?: (sourceId: string) => string | null;
 }
 
 export const SourceImportDialog: React.FC<SourceImportDialogProps> = ({
   isOpen,
   onClose,
+  onInsertSource,
 }) => {
   const addSource = useSourceRegistryStore((s) => s.addSource);
   const addSchemaVersion = useSourceRegistryStore((s) => s.addSchemaVersion);
@@ -217,6 +219,13 @@ export const SourceImportDialog: React.FC<SourceImportDialogProps> = ({
       mapping,
       schemaVersionId,
     });
+
+    setErrorMessage('');
+    const insertError = onInsertSource?.(sourceId);
+    if (insertError) {
+      setErrorMessage(insertError);
+      return;
+    }
 
     onClose();
     setFileState(null);
@@ -403,7 +412,7 @@ export const SourceImportDialog: React.FC<SourceImportDialogProps> = ({
             onClick={handleImport}
             disabled={!fileState || mapping.length === 0 || !mappingIsComplete || (requiresDiffConfirmation && !diffConfirmed)}
           >
-            Import Source
+            Insert Source
           </button>
         </footer>
       </div>

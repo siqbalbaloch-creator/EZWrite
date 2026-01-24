@@ -1,8 +1,10 @@
-import type {
-  PresentationPreviewSource,
-  PresentationTone,
-} from './presentationPreviewState';
 import type { PresentationSlide } from './presentationMappingService';
+import {
+  TABLE_SAMPLE_ROW_LIMIT,
+  hasVisibleTableRow,
+  type PresentationPreviewSource,
+  type PresentationTone,
+} from './presentationPreviewState';
 import {
   resolveChartBlock,
   resolveChartSeries,
@@ -12,6 +14,7 @@ import {
   resolveInsightContent,
   resolveSpreadsheetBlock,
   resolveSpreadsheetPlainText,
+  resolveSpreadsheetTableModel,
   resolveTextBlockHtml,
   resolveTextBlockPlainText,
 } from './presentationContentRegistry';
@@ -36,7 +39,15 @@ export type PresentationExportContentBlock =
       categoryKey?: string;
       metricKey?: string;
     }
-  | { kind: 'derived_table'; sourceBlockId: string; summary: string };
+  | { kind: 'derived_table'; sourceBlockId: string; summary: string }
+  | {
+      kind: 'table';
+      sourceBlockId: string;
+      columns: string[];
+      rows: Array<Array<string | number | boolean | null>>;
+      sourceRange?: string;
+      origin: 'inserted-source' | 'derived';
+    };
 
 export type PresentationExportSlide = {
   slideId: string;
@@ -114,6 +125,15 @@ const resolveChartCaption = (
   return null;
 };
 
+const sampleTableRows = (
+  rows: Array<Array<string | number | boolean | null>>,
+) => {
+  if (!rows.length) return [];
+  const visibleRows = rows.filter(hasVisibleTableRow);
+  const candidateRows = visibleRows.length ? visibleRows : rows;
+  return candidateRows.slice(0, TABLE_SAMPLE_ROW_LIMIT);
+};
+
 const isAppendixSlide = (slide: PresentationSlide) =>
   slide.importance === 'appendix' || slide.slideType === 'data';
 
@@ -185,6 +205,26 @@ const buildContentBlocks = (
 
     const spreadsheetBlock = resolveSpreadsheetBlock(blockId);
     if (spreadsheetBlock) {
+      const tableModel = resolveSpreadsheetTableModel(blockId);
+      if (
+        tableModel &&
+        (tableModel.columns.length > 0 || tableModel.rows.length > 0)
+      ) {
+        if (tableModel.kind === 'inserted-source') {
+          console.info('TableSlideModel — inserted-source');
+        }
+        const sampleRows = sampleTableRows(tableModel.rows);
+        return [
+          {
+            kind: 'table',
+            sourceBlockId: blockId,
+            columns: tableModel.columns,
+            rows: sampleRows,
+            sourceRange: tableModel.sourceRange,
+            origin: tableModel.kind,
+          },
+        ];
+      }
       const text = resolveSpreadsheetPlainText(blockId);
       if (text.trim()) {
         return [{ kind: 'text', text }];

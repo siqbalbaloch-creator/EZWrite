@@ -102,7 +102,11 @@
   font-size: 0.92rem;
 }
 
-.canvas-block-action-rail {
+.canvas-block-shell {
+  position: relative;
+}
+
+.canvas-block-shell .canvas-block-action-rail {
   position: absolute;
   top: 10px;
   right: 10px;
@@ -123,14 +127,23 @@
   top: 8px;
 }
 
-.canvas-block:hover .canvas-block-action-rail,
-.canvas-block.is-focused .canvas-block-action-rail {
+.qs-block-shell[data-block-type="spreadsheet"] .canvas-block-shell {
+  padding-right: 70px;
+}
+
+.qs-block-shell[data-block-type="spreadsheet"] .canvas-block-shell .canvas-block-action-rail {
+  right: -54px;
+  top: 10px;
+}
+
+.canvas-block-shell:hover .canvas-block-action-rail,
+.canvas-block-shell.is-focused .canvas-block-action-rail {
   opacity: 1;
   pointer-events: auto;
 }
 
 /* Non-focused chrome stays quieter, surfacing only on hover. */
-.qs-block-shell.is-unfocused .canvas-block:hover .canvas-block-action-rail {
+.qs-block-shell.is-unfocused .canvas-block-shell:hover .canvas-block-action-rail {
   opacity: 0.85;
 }
 
