@@ -27,24 +27,37 @@ import { ChartNode } from '../extensions/ChartNode'
 
 export const assertionDecorationPluginKey = new PluginKey('assertion-decoration')
 
-const buildAssertionDecorations = (doc: ProseMirrorNode, nodeIds: string[]) => {
-  if (!nodeIds.length) return DecorationSet.empty
+type AssertionDecorationNode = { nodeId: string; status: string }
+
+const buildAssertionDecorations = (doc: ProseMirrorNode, nodes: AssertionDecorationNode[]) => {
+  if (!nodes.length) return DecorationSet.empty
+  const statusByNode = new Map(nodes.map((node) => [node.nodeId, node.status]))
   const decorations: Decoration[] = []
   doc.descendants((node, pos) => {
     if (node.type.name !== 'paragraph') return
     const nodeId = node.attrs?.nodeId
-    if (!nodeId || !nodeIds.includes(nodeId)) return
-    const deco = Decoration.node(pos, pos + node.nodeSize, {
+    if (!nodeId || !statusByNode.has(nodeId)) return
+    const status = statusByNode.get(nodeId) ?? 'UNBOUND'
+    const attributes: Record<string, string> = {
       class: 'paragraph-has-assertion',
-      'data-assertion-status': 'UNBOUND',
-    })
+      'data-assertion-status': status,
+    }
+    if (status === 'CONTRADICTED') {
+      attributes.title = 'This statement contradicts the underlying data.'
+    } else if (status === 'INSUFFICIENT_DATA') {
+      attributes.title =
+        'Insufficient data to evaluate directional change (requires at least two time-ordered values).'
+    } else if (status === 'BOUND' || status === 'OVERRIDDEN') {
+      attributes.title = 'This sentence is governed by data.'
+    }
+    const deco = Decoration.node(pos, pos + node.nodeSize, attributes)
     decorations.push(deco)
   })
   return DecorationSet.create(doc, decorations)
 }
 
 interface AssertionDecorationState {
-  nodeIds: string[]
+  nodes: AssertionDecorationNode[]
   decorations: DecorationSet
 }
 
@@ -52,23 +65,23 @@ const assertionDecorationPlugin = new Plugin<AssertionDecorationState>({
   key: assertionDecorationPluginKey,
   state: {
     init() {
-      return {
-        nodeIds: [],
-        decorations: DecorationSet.empty,
-      }
-    },
+        return {
+          nodes: [],
+          decorations: DecorationSet.empty,
+        }
+      },
     apply(tr, value, _oldState, newState) {
       const meta = tr.getMeta(assertionDecorationPluginKey)
-      if (meta && Array.isArray(meta.nodeIds)) {
+      if (meta && Array.isArray(meta.nodes)) {
         return {
-          nodeIds: Array.from(new Set(meta.nodeIds)),
-          decorations: buildAssertionDecorations(newState.doc, Array.from(new Set(meta.nodeIds))),
+          nodes: meta.nodes,
+          decorations: buildAssertionDecorations(newState.doc, meta.nodes),
         }
       }
-      if (tr.docChanged && value.nodeIds.length) {
+      if (tr.docChanged && value.nodes.length) {
         return {
-          nodeIds: value.nodeIds,
-          decorations: buildAssertionDecorations(newState.doc, value.nodeIds),
+          nodes: value.nodes,
+          decorations: buildAssertionDecorations(newState.doc, value.nodes),
         }
       }
       return value
@@ -187,6 +200,8 @@ export const editorExtensions = [
       levels: [1, 2, 3],
     },
     paragraph: false,
+    link: false,
+    underline: false,
   }),
   ParagraphWithNodeId,
   AssertionDecorationExtension,

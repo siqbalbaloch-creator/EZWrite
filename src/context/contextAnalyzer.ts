@@ -44,8 +44,8 @@ const computeSpreadsheetContext = (selectedCells: Set<string>) => {
 
 export const useContextAnalyzer = ({ focusBlockId, sections }: ContextAnalyzerInput): ContextAnalyzerResult => {
   const selectedCells = useSpreadsheetStore((s) => s.selectedCells);
-  const tables = useDataStoreStore((s) => s.getAllTables());
-  const charts = useDataStoreStore((s) => s.getAllCharts());
+  const tablesById = useDataStoreStore((s) => s.dataStore?.tables);
+  const chartsById = useDataStoreStore((s) => s.dataStore?.charts);
 
   const result = useMemo(() => {
     const spreadsheetContext = hasSelection(selectedCells)
@@ -60,8 +60,8 @@ export const useContextAnalyzer = ({ focusBlockId, sections }: ContextAnalyzerIn
         };
 
     const documentContext = {
-      tableCount: tables.length,
-      chartCount: charts.length,
+      tableCount: tablesById ? Object.keys(tablesById).length : 0,
+      chartCount: chartsById ? Object.keys(chartsById).length : 0,
       outdatedBlockCount: 0,
     };
 
@@ -71,7 +71,7 @@ export const useContextAnalyzer = ({ focusBlockId, sections }: ContextAnalyzerIn
       spreadsheetContext,
       documentContext,
     };
-  }, [focusBlockId, sections, selectedCells, tables, charts]);
+  }, [focusBlockId, sections, selectedCells, tablesById, chartsById]);
 
   return result;
 };

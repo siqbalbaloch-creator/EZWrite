@@ -24,6 +24,8 @@ import {
   TextCursor,
   Trash2,
   Flag,
+  Eye,
+  Pencil,
 } from 'lucide-react';
 import { applyTextFormattingAction, type TextFormattingAction } from './textFormattingActions';
 import { useContextActionPaletteController } from '../../components/ContextActionPaletteController';
@@ -31,7 +33,8 @@ import {
   type ContextActionItem,
   type OverflowGroupConfig,
 } from '../../components/ContextActionPalette';
-import { generateParagraphNodeId } from '../../editor/paragraphNodeIds';
+import type { AssertionSelectionPayload } from '../../canvas/textContext';
+import type { Assertion } from '../../truth/assertions';
 
 const ColorSwatchIcon: React.FC<{ color?: string | null }> = ({ color }) => (
   <span
@@ -81,7 +84,13 @@ const TEXT_OVERFLOW_GROUPS: OverflowGroupConfig[] = [
 interface CommandPaletteProps {
   editor: Editor | null;
   blockId?: string | null;
-  onMarkAssertion?: (blockId: string, payload: { nodeId: string }) => void;
+  onMarkAssertion?: (blockId: string, payload: AssertionSelectionPayload) => void;
+  assertions?: Assertion[];
+  onInspectAssertion?: (
+    blockId: string,
+    assertionId: string,
+    mode?: 'view' | 'edit',
+  ) => void;
 }
 
 const buildSelectionRect = (): { left: number; right: number; top: number; bottom: number } | null => {
@@ -102,9 +111,14 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
   editor,
   blockId,
   onMarkAssertion,
+  assertions = [],
+  onInspectAssertion,
 }) => {
   const controller = useContextActionPaletteController();
   const selectionRangeRef = useRef<{ from: number; to: number } | null>(null);
+  const selectionSnapshotRef = useRef<AssertionSelectionPayload | null>(null);
+  const [hasSelection, setHasSelection] = useState(false);
+  const [selectionAssertionId, setSelectionAssertionId] = useState<string | null>(null);
 
   const runWithSelection = useCallback(
     (action: () => void) => {
@@ -154,25 +168,55 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
     [editor, runWithSelection],
   );
 
-  const ensureParagraphNodeId = useCallback(() => {
+  const readParagraphNodeId = useCallback(() => {
     if (!editor) return null;
     const { $from } = editor.state.selection;
     for (let depth = $from.depth; depth > 0; depth -= 1) {
       const node = $from.node(depth);
       if (node.type.name !== 'paragraph') continue;
-      const existingNodeId = node.attrs.nodeId;
-      if (existingNodeId) return existingNodeId;
-      const nextNodeId = generateParagraphNodeId();
-      const nodePos = $from.before(depth);
-      const tr = editor.state.tr.setNodeMarkup(nodePos, undefined, {
-        ...node.attrs,
-        nodeId: nextNodeId,
-      });
-      editor.view.dispatch(tr);
-      return nextNodeId;
+      const nodeId = node.attrs?.nodeId;
+      if (nodeId) return nodeId;
     }
     return null;
   }, [editor]);
+
+  const resolveAssertionForSelection = useCallback(
+    (range?: { from: number; to: number } | null) => {
+      if (!editor || assertions.length === 0) return null;
+      const selection = range ?? {
+        from: editor.state.selection.from,
+        to: editor.state.selection.to,
+      };
+      const nodeId = readParagraphNodeId();
+      const matches = nodeId
+        ? assertions.filter((assertion) => assertion.anchor.nodeId === nodeId)
+        : assertions.slice();
+      if (matches.length === 0) return null;
+      const from = selection.from;
+      const to = selection.to;
+      if (from === to) {
+        return (
+          matches.find(
+            (assertion) =>
+              Number.isFinite(assertion.selectionStart) &&
+              Number.isFinite(assertion.selectionEnd) &&
+              from >= assertion.selectionStart &&
+              from <= assertion.selectionEnd,
+          ) ?? matches[0]
+        );
+      }
+      return (
+        matches.find(
+          (assertion) =>
+            Number.isFinite(assertion.selectionStart) &&
+            Number.isFinite(assertion.selectionEnd) &&
+            from <= assertion.selectionEnd &&
+            to >= assertion.selectionStart,
+        ) ?? matches[0]
+      );
+    },
+    [assertions, editor, readParagraphNodeId],
+  );
 
   const handleCopySelection = useCallback(() => {
     runWithSelection(() => {
@@ -252,28 +296,94 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
     },
   ], [handleCopySelection, handleDeleteSelection, handleFormat, handlePasteSelection]);
 
+  const buildSelectionSnapshot = useCallback(() => {
+    if (!editor || !blockId) return null;
+    const selection = editor.state.selection;
+    const length = Math.max(selection.to - selection.from, 0);
+    console.info('buildSelectionSnapshot', { from: selection.from, to: selection.to, length });
+    if (length === 0) return null;
+    const selectedText = editor.state.doc.textBetween(selection.from, selection.to, '\n');
+    console.info('selectedText', { selectedText });
+    if (!selectedText.trim()) return null;
+    const snapshot = {
+      textBlockId: blockId,
+      fromOffset: selection.from,
+      toOffset: selection.to,
+      selectedText,
+      anchorNodeId: readParagraphNodeId(),
+    };
+    console.info('snapshot', snapshot);
+    return snapshot;
+  }, [blockId, editor, readParagraphNodeId]);
+
   const handleMarkAssertion = useCallback(() => {
     if (!blockId || !onMarkAssertion) return;
-    const nodeId = ensureParagraphNodeId();
-    if (!nodeId) return;
-    onMarkAssertion(blockId, { nodeId });
+    const snapshot =
+      selectionSnapshotRef.current ?? buildSelectionSnapshot();
+    if (!snapshot) {
+      console.warn('Mark assertion skipped because snapshot is missing');
+      return;
+    }
+    selectionSnapshotRef.current = null;
+    onMarkAssertion(blockId, snapshot);
     controller.hideContextActionPalette();
-  }, [blockId, controller, ensureParagraphNodeId, onMarkAssertion]);
+  }, [blockId, controller, onMarkAssertion, buildSelectionSnapshot]);
 
-  const textPaletteContextActions = useMemo<ContextActionItem[]>(() => [
-    {
-      id: 'text-ctx-clear',
-      label: 'Clear formatting',
-      icon: <Eraser size={16} />,
-      onClick: () => handleFormat('clearFormatting'),
-    },
-    {
-      id: 'text-ctx-mark-assertion',
-      label: 'Mark as Assertion',
-      icon: <Flag size={16} />,
-      onClick: handleMarkAssertion,
-    },
-  ], [controller, handleFormat, handleMarkAssertion]);
+  const handleViewAssertion = useCallback(() => {
+    if (!blockId || !onInspectAssertion || !selectionAssertionId) return;
+    onInspectAssertion(blockId, selectionAssertionId, 'view');
+    controller.hideContextActionPalette();
+  }, [blockId, controller, onInspectAssertion, selectionAssertionId]);
+
+  const handleEditAssertion = useCallback(() => {
+    if (!blockId || !onInspectAssertion || !selectionAssertionId) return;
+    onInspectAssertion(blockId, selectionAssertionId, 'edit');
+    controller.hideContextActionPalette();
+  }, [blockId, controller, onInspectAssertion, selectionAssertionId]);
+
+  const textPaletteContextActions = useMemo<ContextActionItem[]>(() => {
+    const actions: ContextActionItem[] = [];
+    if (selectionAssertionId && onInspectAssertion) {
+      actions.push(
+        {
+          id: 'text-ctx-view-assertion',
+          label: 'View Assertion',
+          icon: <Eye size={16} />,
+          onClick: handleViewAssertion,
+        },
+        {
+          id: 'text-ctx-edit-assertion',
+          label: 'Edit Assertion',
+          icon: <Pencil size={16} />,
+          onClick: handleEditAssertion,
+        },
+      );
+    }
+    actions.push(
+      {
+        id: 'text-ctx-clear',
+        label: 'Clear formatting',
+        icon: <Eraser size={16} />,
+        onClick: () => handleFormat('clearFormatting'),
+      },
+      {
+        id: 'text-ctx-mark-assertion',
+        label: 'Mark as Assertion',
+        icon: <Flag size={16} />,
+        onClick: handleMarkAssertion,
+        disabled: !hasSelection,
+      },
+    );
+    return actions;
+  }, [
+    handleEditAssertion,
+    handleFormat,
+    handleMarkAssertion,
+    handleViewAssertion,
+    hasSelection,
+    onInspectAssertion,
+    selectionAssertionId,
+  ]);
 
   const textPaletteOverflowActions = useMemo<ContextActionItem[]>(() => {
     const fontActions: ContextActionItem[] = [
@@ -398,14 +508,40 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
       if (!editor.isFocused) {
         return;
       }
-      const rect = buildSelectionRect();
-      if (!rect) {
+      const selection = editor.state.selection;
+      const length = Math.max(selection.to - selection.from, 0);
+      if (length === 0) {
+        setHasSelection(false);
+        const assertionMatch = resolveAssertionForSelection({
+          from: selection.from,
+          to: selection.to,
+        });
+        setSelectionAssertionId(assertionMatch?.id ?? null);
         return;
       }
+      setHasSelection(true);
       selectionRangeRef.current = {
-        from: editor.state.selection.from,
-        to: editor.state.selection.to,
+        from: selection.from,
+        to: selection.to,
       };
+      const assertionMatch = resolveAssertionForSelection(selectionRangeRef.current);
+      setSelectionAssertionId(assertionMatch?.id ?? null);
+      const buildFallbackRect = () => {
+        const coords = editor.view.coordsAtPos(selection.from);
+        const left = coords?.left ?? 0;
+        const right = coords?.right ?? left + 1;
+        const top = coords?.top ?? 0;
+        const bottom = coords?.bottom ?? top + 1;
+        return { left, right, top, bottom };
+      };
+      const snapshot = buildSelectionSnapshot();
+      if (!snapshot) {
+        console.warn('selection snapshot could not be built');
+        selectionSnapshotRef.current = null;
+        return;
+      }
+      selectionSnapshotRef.current = snapshot;
+      const rect = buildSelectionRect() ?? buildFallbackRect();
       controller.showContextActionPalette({
         source: 'text',
         rect,
@@ -424,10 +560,84 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [
     controller,
     editor,
+    resolveAssertionForSelection,
     textPaletteCoreActions,
     textPaletteContextActions,
     textPaletteOverflowActions,
     TEXT_OVERFLOW_GROUPS,
+  ]);
+
+  useEffect(() => {
+    if (!editor) return undefined;
+    const handleContextMenu = (event: MouseEvent) => {
+      const selection = selectionRangeRef.current ?? {
+        from: editor.state.selection.from,
+        to: editor.state.selection.to,
+      };
+      const assertionMatch = resolveAssertionForSelection(selection);
+      const canMarkAssertion = hasSelection && selection.to > selection.from;
+      if (!assertionMatch && !canMarkAssertion) return;
+      const rect = buildSelectionRect() ?? {
+        left: event.clientX,
+        right: event.clientX,
+        top: event.clientY,
+        bottom: event.clientY + 1,
+      };
+      event.preventDefault();
+      event.stopPropagation();
+      const contextActions: ContextActionItem[] = [];
+      if (assertionMatch && blockId && onInspectAssertion) {
+        contextActions.push(
+          {
+            id: 'text-right-click-view-assertion',
+            label: 'View Assertion',
+            icon: <Eye size={16} />,
+            onClick: () => {
+              onInspectAssertion(blockId, assertionMatch.id, 'view');
+              controller.hideContextActionPalette();
+            },
+          },
+          {
+            id: 'text-right-click-edit-assertion',
+            label: 'Edit Assertion',
+            icon: <Pencil size={16} />,
+            onClick: () => {
+              onInspectAssertion(blockId, assertionMatch.id, 'edit');
+              controller.hideContextActionPalette();
+            },
+          },
+        );
+      }
+      if (canMarkAssertion) {
+        contextActions.push({
+          id: 'text-right-click-mark-assertion',
+          label: 'Mark as Assertion',
+          icon: <Flag size={16} />,
+          onClick: handleMarkAssertion,
+          disabled: !hasSelection,
+        });
+      }
+      controller.showContextActionPalette({
+        source: 'text',
+        rect,
+        contextActions,
+        coreActions: [],
+        overflowActions: [],
+      });
+    };
+    const editorDom = editor.view.dom;
+    editorDom.addEventListener('contextmenu', handleContextMenu);
+    return () => {
+      editorDom.removeEventListener('contextmenu', handleContextMenu);
+    };
+  }, [
+    blockId,
+    controller,
+    editor,
+    handleMarkAssertion,
+    hasSelection,
+    onInspectAssertion,
+    resolveAssertionForSelection,
   ]);
 
   return null;

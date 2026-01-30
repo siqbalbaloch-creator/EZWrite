@@ -794,7 +794,9 @@ export const EditorComponent = () => {
     // Save the updated HTML back to the store
     if (activeDoc && refreshedCount > 0) {
       const newHTML = prosemirror.innerHTML;
-      updateDocument(activeDoc.id, newHTML);
+      if (newHTML !== activeDoc.content) {
+        updateDocument(activeDoc.id, newHTML);
+      }
       console.log(`✅ Refreshed ${refreshedCount} table(s) successfully`);
     }
   };
@@ -821,7 +823,8 @@ export const EditorComponent = () => {
       (window as any).__wrapImagesNow?.();
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [activeDoc?.id, activeDoc?.type, editor, refreshReportEmbeds]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDoc?.id, activeDoc?.type, editor]);
 
   // Expose helpers globally for RightPanel actions
   useEffect(() => {

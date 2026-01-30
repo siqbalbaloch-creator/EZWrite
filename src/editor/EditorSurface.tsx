@@ -7,7 +7,7 @@ import { useEditorStore } from '../stores/editorStore';
 import { editorExtensions, assertionDecorationPluginKey } from '../utils/editorExtensions';
 import '../components/Editor/EditorComponent.css';
 import '../utils/resizableStyles.css';
-import { TextContext } from '../canvas/textContext';
+import { TextContext, AssertionSelectionPayload } from '../canvas/textContext';
 import { TextActionHandler } from '../ai/previewTypes';
 import CommandPalette from '../components/Editor/CommandPalette';
 import {
@@ -16,6 +16,7 @@ import {
 } from '../Services/presentationContentRegistry';
 import type { Assertion } from '../truth/assertions';
 import { sanitizeUnsafeImages } from '../utils/unsafeImageSanitizer';
+import { useAssertionStore } from '../stores/assertionStore';
 
 interface EditorSurfaceProps {
   blockId?: string;
@@ -26,9 +27,15 @@ interface EditorSurfaceProps {
   assertions?: Assertion[];
   onMarkAssertion?: (
     blockId: string,
-    payload: { nodeId: string },
+    payload: AssertionSelectionPayload,
+  ) => void;
+  onInspectAssertion?: (
+    blockId: string,
+    assertionId: string,
+    mode?: 'view' | 'edit',
   ) => void;
   isLocked?: boolean;
+  pendingAssertionNodeId?: string | null;
 }
 
 export const EditorSurface: React.FC<EditorSurfaceProps> = ({
@@ -39,13 +46,16 @@ export const EditorSurface: React.FC<EditorSurfaceProps> = ({
   onTextActionRegister,
   assertions = [],
   onMarkAssertion,
+  onInspectAssertion,
   isLocked = false,
+  pendingAssertionNodeId = null,
 }) => {
   const { getActiveDocument, updateDocument } = useEditorStore();
   const activeDoc = getActiveDocument();
   const isContentControlled = content !== undefined;
   const baseContent = isContentControlled ? content : activeDoc?.content || '';
   const resolvedContent = sanitizeUnsafeImages(baseContent);
+  const evaluationResults = useAssertionStore((state) => state.evaluationResults);
   const editor = useEditor({
     extensions: editorExtensions,
     content: resolvedContent,
@@ -109,17 +119,78 @@ export const EditorSurface: React.FC<EditorSurfaceProps> = ({
 
   useEffect(() => {
     if (!editor) return;
-    const nodeIds = Array.from(
-      new Set(
-        assertions
-          .map((assertion) => assertion.anchor.nodeId)
-          .filter(Boolean),
-      ),
-    );
+    const statusPriority: Record<string, number> = {
+      CONTRADICTED: 4,
+      INSUFFICIENT_DATA: 3,
+      UNBOUND: 2,
+      BOUND: 1,
+      OVERRIDDEN: 1,
+    };
+    const nodes = new Map<string, string>();
+    assertions.forEach((assertion) => {
+      const nodeId = assertion.anchor.nodeId;
+      if (!nodeId) return;
+      const evaluation = evaluationResults.get(assertion.id);
+      const displayStatus =
+        evaluation?.status === 'insufficient_data'
+          ? 'INSUFFICIENT_DATA'
+          : evaluation?.status === 'contradicted' || assertion.status === 'CONTRADICTED'
+            ? 'CONTRADICTED'
+            : assertion.status;
+      const current = nodes.get(nodeId);
+      if (!current) {
+        nodes.set(nodeId, displayStatus);
+        return;
+      }
+      const currentRank = statusPriority[current] ?? 0;
+      const nextRank = statusPriority[displayStatus] ?? 0;
+      if (nextRank > currentRank) {
+        nodes.set(nodeId, displayStatus);
+      }
+    });
+    if (pendingAssertionNodeId && !nodes.has(pendingAssertionNodeId)) {
+      nodes.set(pendingAssertionNodeId, 'PENDING');
+    }
     editor.view.dispatch(
-      editor.state.tr.setMeta(assertionDecorationPluginKey, { nodeIds }),
+      editor.state.tr.setMeta(assertionDecorationPluginKey, {
+        nodes: Array.from(nodes.entries()).map(([nodeId, status]) => ({
+          nodeId,
+          status,
+        })),
+      }),
     );
-  }, [assertions, editor]);
+  }, [assertions, editor, evaluationResults, pendingAssertionNodeId]);
+
+  useEffect(() => {
+    if (!editor || !blockId || !onInspectAssertion || assertions.length === 0) return undefined;
+    const handleClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      const paragraph = target.closest('.paragraph-has-assertion');
+      if (!paragraph) return;
+      const nodeId = paragraph.getAttribute('data-node-id');
+      const matches = nodeId
+        ? assertions.filter((assertion) => assertion.anchor.nodeId === nodeId)
+        : assertions;
+      if (matches.length === 0) return;
+      const coords = editor.view.posAtCoords({ left: event.clientX, top: event.clientY });
+      const cursorPos = coords?.pos ?? editor.state.selection.from;
+      const resolved =
+        matches.find(
+          (assertion) =>
+            Number.isFinite(assertion.selectionStart) &&
+            Number.isFinite(assertion.selectionEnd) &&
+            cursorPos >= assertion.selectionStart &&
+            cursorPos <= assertion.selectionEnd,
+        ) ?? matches[0];
+      onInspectAssertion(blockId, resolved.id, 'view');
+    };
+    const dom = editor.view.dom;
+    dom.addEventListener('click', handleClick);
+    return () => {
+      dom.removeEventListener('click', handleClick);
+    };
+  }, [assertions, blockId, editor, onInspectAssertion]);
 
   const buildContext = useCallback((): TextContext => {
     const selection = editor.state.selection;
@@ -207,6 +278,8 @@ export const EditorSurface: React.FC<EditorSurfaceProps> = ({
         editor={editor}
         blockId={blockId ?? null}
         onMarkAssertion={onMarkAssertion}
+        assertions={assertions}
+        onInspectAssertion={onInspectAssertion}
       />
       <div className="editor-content-wrapper">
         <EditorContent editor={editor} />

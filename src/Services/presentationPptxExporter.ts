@@ -1,41 +1,49 @@
 import PptxGenJS from 'pptxgenjs';
+export type PresentationExportFormat = 'pptx' | 'pdf';
 import type {
   PresentationExportContentBlock,
   PresentationExportModel,
   PresentationExportSlide,
-  PresentationTone,
 } from './presentationExportModel';
 import {
   formatTableModelAsPlainText,
 } from './presentationContentRegistry';
 import { TABLE_SAMPLE_ROW_LIMIT } from './presentationPreviewState';
+import {
+  type ExportTheme,
+  getContentWidth,
+  getExportThemeForTone,
+} from './presentationExportTheme';
 
 type ToneStyle = {
   scale: number;
-  lineSpacing: number;
   bulletSpacing: number;
   bulletIndent: number;
 };
 
-const TONE_STYLES: Record<PresentationTone, ToneStyle> = {
-  executive: { scale: 1.0, lineSpacing: 1.25, bulletSpacing: 6, bulletIndent: 20 },
-  academic: { scale: 0.95, lineSpacing: 1.15, bulletSpacing: 4, bulletIndent: 18 },
-  sales: { scale: 1.05, lineSpacing: 1.3, bulletSpacing: 8, bulletIndent: 22 },
+const buildToneStyle = (theme: ExportTheme): ToneStyle => ({
+  scale: 1,
+  bulletSpacing: theme.bulletSpacing,
+  bulletIndent: theme.bulletIndent,
+});
+
+const FONT_FAMILY = 'Calibri';
+const INSIGHT_LINE_SPACING = 1.18;
+
+const formatFooterTimestamp = (date: Date) => {
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = date.toLocaleDateString(undefined, { month: 'short' });
+  const year = date.getFullYear();
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${day} ${month} ${year}, ${hours}:${minutes}`;
 };
 
-// Default presentation system: calm neutrals, generous margins, clear hierarchy.
-const FONT_FAMILY = 'Calibri';
-const TITLE_FONT_SIZE = 30;
-const BODY_FONT_SIZE = 18;
-const APPENDIX_BODY_FONT_SIZE = 17;
-const INSIGHT_FONT_SIZE = 24;
-const APPENDIX_LABEL_SIZE = 10;
-const CHART_PLACEHOLDER_SIZE = 12;
-// Typography tuning: restrained line heights and subtle paragraph spacing.
-const TITLE_LINE_SPACING = 1.05;
-const BODY_LINE_SPACING = 1.22;
-const BODY_PARA_SPACING = 3;
-const INSIGHT_LINE_SPACING = 1.18;
+type FooterContext = {
+  docTitle: string;
+  timestamp: string;
+  totalSlides: number;
+};
 
 const COLORS = {
   background: 'FFFFFF',
@@ -44,8 +52,8 @@ const COLORS = {
   border: 'E2E8F0',
   grid: 'E2E8F0',
 };
-// Muted chart palette for professional, low-noise visuals.
-const CHART_COLORS = ['334155', '475569', '64748B', '94A3B8'];
+// Match the in-app chart palette for visual parity.
+const CHART_COLORS = ['2563EB', '0F766E', 'F59E0B', 'EF4444', '22C55E'];
 const PPTX_CHART_TYPE =
   (PptxGenJS as unknown as { ChartType?: Record<string, string> }).ChartType ??
   (PptxGenJS as unknown as { default?: { ChartType?: Record<string, string> } })
@@ -57,38 +65,108 @@ const CHART_TYPE_MAP = {
 };
 
 const SLIDE_LAYOUT = 'LAYOUT_WIDE';
-const SLIDE_WIDTH = 13.33;
-const SLIDE_HEIGHT = 7.5;
-
-// Generous margins and a consistent text column keep slides calm and readable.
-const TOP_MARGIN = 0.6;
-const BOTTOM_MARGIN = 0.8;
-const CONTENT_MARGIN_X = 0.85;
-const CONTENT_WIDTH = SLIDE_WIDTH - CONTENT_MARGIN_X * 2;
-const TITLE_BOX = { x: CONTENT_MARGIN_X, y: TOP_MARGIN, w: CONTENT_WIDTH, h: 0.85 };
-const TITLE_BODY_PADDING = 0.35;
-const BODY_START_Y = TITLE_BOX.y + TITLE_BOX.h + TITLE_BODY_PADDING;
-const BODY_MAX_HEIGHT = SLIDE_HEIGHT - BOTTOM_MARGIN - BODY_START_Y;
-const BODY_BOX = {
-  x: CONTENT_MARGIN_X,
-  y: BODY_START_Y,
-  w: CONTENT_WIDTH,
-  h: BODY_MAX_HEIGHT,
+type PptxLayout = {
+  theme: ExportTheme;
+  slideWidth: number;
+  slideHeight: number;
+  marginX: number;
+  marginY: number;
+  marginBottom: number;
+  contentWidth: number;
+  titleBox: { x: number; y: number; w: number; h: number };
+  titleBodyPadding: number;
+  bodyStartY: number;
+  bodyMaxHeight: number;
+  bodyBox: { x: number; y: number; w: number; h: number };
+  titleSlideBox: { x: number; y: number; w: number; h: number };
+  chartBox: { x: number; y: number; w: number; h: number };
 };
-const TITLE_SLIDE_BOX = { x: CONTENT_MARGIN_X, y: 2.4, w: CONTENT_WIDTH, h: 1.2 };
-const CHART_BOX = { x: CONTENT_MARGIN_X, y: BODY_START_Y, w: CONTENT_WIDTH, h: BODY_MAX_HEIGHT };
+
+const createPptxLayout = (theme: ExportTheme): PptxLayout => {
+  const contentWidth = getContentWidth(theme);
+  const titleBox = {
+    x: theme.marginX,
+    y: theme.marginY,
+    w: contentWidth,
+    h: theme.titleHeight,
+  };
+  const bodyStartY = titleBox.y + titleBox.h + theme.titleBodyPadding;
+  const bodyMaxHeight = theme.slideHeight - theme.marginBottom - bodyStartY;
+  return {
+    theme,
+    slideWidth: theme.slideWidth,
+    slideHeight: theme.slideHeight,
+    marginX: theme.marginX,
+    marginY: theme.marginY,
+    marginBottom: theme.marginBottom,
+    contentWidth,
+    titleBox,
+    titleBodyPadding: theme.titleBodyPadding,
+    bodyStartY,
+    bodyMaxHeight,
+    bodyBox: {
+      x: theme.marginX,
+      y: bodyStartY,
+      w: contentWidth,
+      h: bodyMaxHeight,
+    },
+    titleSlideBox: {
+      x: theme.marginX,
+      y: theme.marginY + 1.1,
+      w: contentWidth,
+      h: 1.2,
+    },
+    chartBox: {
+      x: theme.marginX,
+      y: bodyStartY,
+      w: contentWidth,
+      h: bodyMaxHeight,
+    },
+  };
+};
 const SHAPE_RECT =
   (PptxGenJS as unknown as { ShapeType?: { rect?: string } }).ShapeType?.rect ??
   (PptxGenJS as unknown as { default?: { ShapeType?: { rect?: string } } })
     .default?.ShapeType?.rect ??
   'rect';
+const HEADER_ROW_FILL = 'F1F5F9';
+const STRIPE_ROW_FILL = 'F8FAFC';
 
 const scaled = (value: number, tone: ToneStyle) =>
   Math.round(value * tone.scale);
 
+const getChartAxisLabelFontSize = (theme: ExportTheme) =>
+  Math.max(9, Math.round(theme.bodyFontSize * 0.6));
+
 const normalizeLineBreaks = (text: string) => text.replace(/\r\n?/g, '\n');
 
 const hasVisibleText = (text: string) => text.replace(/\s/g, '').length > 0;
+const LINE_LENGTH_CAP = 80;
+
+const wrapLine = (line: string) => {
+  const words = line.split(/\s+/).filter(Boolean);
+  const wrapped: string[] = [];
+  let current = '';
+  words.forEach((word) => {
+    if (current.length + word.length + 1 > LINE_LENGTH_CAP) {
+      wrapped.push(current.trim());
+      current = `${word} `;
+    } else {
+      current += `${word} `;
+    }
+  });
+  if (current.trim()) {
+    wrapped.push(current.trim());
+  }
+  return wrapped.join('\n');
+};
+
+const buildBulletParagraphs = (text: string) =>
+  text
+    .split(/\n{2,}/)
+    .map((paragraph) => paragraph.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .map((paragraph) => wrapLine(paragraph));
 const DEV_PPTX_LAYOUT_DEBUG = false;
 const POINTS_PER_INCH = 72;
 const CHAR_WIDTH_FACTOR = 0.52;
@@ -159,32 +237,37 @@ const addSlideTitle = (
   slide: PptxGenJS.Slide,
   title: string,
   tone: ToneStyle,
+  layout: PptxLayout,
   options?: { align?: PptxGenJS.AlignH; y?: number; h?: number; bold?: boolean },
 ) => {
   if (!title.trim()) return;
   slide.addText(title, {
-    x: TITLE_BOX.x,
-    y: options?.y ?? TITLE_BOX.y,
-    w: TITLE_BOX.w,
-    h: options?.h ?? TITLE_BOX.h,
-    fontSize: scaled(TITLE_FONT_SIZE, tone),
+    x: layout.titleBox.x,
+    y: options?.y ?? layout.titleBox.y,
+    w: layout.titleBox.w,
+    h: options?.h ?? layout.titleBox.h,
+    fontSize: scaled(layout.theme.titleFontSize, tone),
     fontFace: FONT_FAMILY,
     color: COLORS.text,
     bold: options?.bold ?? true,
     align: options?.align ?? 'left',
     valign: 'middle',
     // Slightly tighter leading gives titles more authority without growing size.
-    lineSpacingMultiple: TITLE_LINE_SPACING,
+    lineSpacingMultiple: layout.theme.titleLineSpacing,
   });
 };
 
-const addAppendixLabel = (slide: PptxGenJS.Slide, tone: ToneStyle) => {
+const addAppendixLabel = (
+  slide: PptxGenJS.Slide,
+  tone: ToneStyle,
+  layout: PptxLayout,
+) => {
   slide.addText('Appendix', {
-    x: SLIDE_WIDTH - 2.2,
+    x: layout.slideWidth - 2.2,
     y: 0.3,
     w: 1.6,
     h: 0.3,
-    fontSize: scaled(APPENDIX_LABEL_SIZE, tone),
+    fontSize: scaled(layout.theme.appendixLabelSize, tone),
     fontFace: FONT_FAMILY,
     color: COLORS.muted,
     align: 'right',
@@ -197,61 +280,84 @@ const formatTableCell = (value: string | number | boolean | null | undefined) =>
   return String(value).trim();
 };
 
+const estimateTableColumnWidths = (
+  rows: Array<Array<{ text: string }>>,
+  tone: ToneStyle,
+  layout: PptxLayout,
+) => {
+  if (rows.length === 0) return [layout.bodyBox.w];
+  const columnCount = Math.max(rows[0].length, 1);
+  const fontSize = scaled(11, tone);
+  const minWidth = 0.9;
+  const cellPadding = 0.18;
+  const maxChars = new Array(columnCount).fill(0);
+  rows.forEach((row) => {
+    row.forEach((cell, columnIndex) => {
+      const length = cell.text?.length ?? 0;
+      if (length > maxChars[columnIndex]) {
+        maxChars[columnIndex] = length;
+      }
+    });
+  });
+  const rawWidths = maxChars.map((length) => {
+    const textWidth = (length * fontSize * CHAR_WIDTH_FACTOR) / POINTS_PER_INCH;
+    return Math.max(minWidth, textWidth + cellPadding);
+  });
+  const totalWidth = rawWidths.reduce((sum, width) => sum + width, 0);
+  if (totalWidth <= layout.bodyBox.w) return rawWidths;
+  const scale = layout.bodyBox.w / totalWidth;
+  const scaledWidths = rawWidths.map((width) => width * scale);
+  if (scaledWidths.some((width) => width < minWidth * 0.85)) {
+    return new Array(columnCount).fill(layout.bodyBox.w / columnCount);
+  }
+  return scaledWidths;
+};
+
 const addBodyContent = (
   slide: PptxGenJS.Slide,
   text: string,
   tone: ToneStyle,
+  layout: PptxLayout,
   options?: { fontSize?: number; lineSpacing?: number; paraSpacing?: number },
 ) => {
   if (!hasVisibleText(text)) return;
   const normalized = normalizeLineBreaks(text);
-  const bulletLines = normalized
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const isCondensedBulletList =
-    bulletLines.length > 0 && bulletLines.every((line) => /^-\s+/.test(line));
+  const bulletLines = buildBulletParagraphs(normalized);
   const sharedOptions = {
-    x: BODY_BOX.x,
-    y: BODY_START_Y,
-    w: BODY_BOX.w,
-    h: BODY_MAX_HEIGHT,
-    fontSize: scaled(options?.fontSize ?? BODY_FONT_SIZE, tone),
+    x: layout.bodyBox.x,
+    y: layout.bodyStartY,
+    w: layout.bodyBox.w,
+    h: layout.bodyMaxHeight,
+    fontSize: scaled(options?.fontSize ?? layout.theme.bodyFontSize, tone),
     fontFace: FONT_FAMILY,
     color: COLORS.text,
     valign: 'top' as const,
-    // Tuned for readability on dense slides.
-    lineSpacingMultiple: options?.lineSpacing ?? BODY_LINE_SPACING,
-    paraSpaceAfter: options?.paraSpacing ?? BODY_PARA_SPACING,
+    lineSpacingMultiple: options?.lineSpacing ?? layout.theme.bodyLineSpacing,
+    paraSpaceAfter: options?.paraSpacing ?? layout.theme.bodyParagraphSpacing,
   };
-
-  if (isCondensedBulletList) {
-    const bulletRuns = bulletLines
-      .map((line) => line.replace(/^-+\s+/, '').trim())
-      .filter(Boolean)
-      .map((line) => ({
-        text: line,
-        options: { bullet: true, breakLine: true },
-      }));
-    slide.addText(bulletRuns as any, sharedOptions);
-    return;
-  }
-
-  slide.addText(normalized, sharedOptions);
+  const bulletRuns = bulletLines
+    .map((line) => ({
+      text: line,
+      options: { bullet: true, breakLine: true },
+    }))
+    .filter((item) => !!item.text);
+  if (bulletRuns.length === 0) return;
+  slide.addText(bulletRuns as any, sharedOptions);
 };
 
 const addInsightBody = (
   slide: PptxGenJS.Slide,
   text: string,
   tone: ToneStyle,
+  layout: PptxLayout,
 ) => {
   if (!text.trim()) return;
   slide.addText(text, {
-    x: BODY_BOX.x,
-    y: BODY_BOX.y,
-    w: BODY_BOX.w,
-    h: BODY_BOX.h,
-    fontSize: scaled(INSIGHT_FONT_SIZE, tone),
+    x: layout.bodyBox.x,
+    y: layout.bodyBox.y,
+    w: layout.bodyBox.w,
+    h: layout.bodyBox.h,
+    fontSize: scaled(layout.theme.insightFontSize, tone),
     fontFace: FONT_FAMILY,
     color: COLORS.text,
     bold: true,
@@ -265,21 +371,22 @@ const addInsightBody = (
 const addChartPlaceholder = (
   slide: PptxGenJS.Slide,
   tone: ToneStyle,
+  layout: PptxLayout,
 ) => {
   slide.addShape(SHAPE_RECT, {
-    x: CHART_BOX.x,
-    y: CHART_BOX.y,
-    w: CHART_BOX.w,
-    h: CHART_BOX.h,
+    x: layout.chartBox.x,
+    y: layout.chartBox.y,
+    w: layout.chartBox.w,
+    h: layout.chartBox.h,
     fill: { color: COLORS.background },
     line: { color: COLORS.border, pt: 1 },
   });
   slide.addText('Chart placeholder', {
-    x: CHART_BOX.x,
-    y: CHART_BOX.y + CHART_BOX.h / 2 - 0.3,
-    w: CHART_BOX.w,
+    x: layout.chartBox.x,
+    y: layout.chartBox.y + layout.chartBox.h / 2 - 0.3,
+    w: layout.chartBox.w,
     h: 0.6,
-    fontSize: scaled(CHART_PLACEHOLDER_SIZE, tone),
+    fontSize: scaled(layout.theme.chartPlaceholderSize, tone),
     fontFace: FONT_FAMILY,
     color: COLORS.muted,
     align: 'center',
@@ -302,13 +409,14 @@ const addChartContent = (
   slide: PptxGenJS.Slide,
   exportSlide: PresentationExportSlide,
   tone: ToneStyle,
+  layout: PptxLayout,
 ) => {
   const chartBlock = findChartBlockForSlide(exportSlide);
   const labels = chartBlock?.labels ?? [];
   const values = chartBlock?.values ?? [];
   const count = Math.min(labels.length, values.length);
   if (!chartBlock || count === 0) {
-    addChartPlaceholder(slide, tone);
+    addChartPlaceholder(slide, tone, layout);
     return;
   }
 
@@ -324,18 +432,18 @@ const addChartContent = (
   try {
     // Chart styling stays understated: thin axes, light grid, muted colors.
     slide.addChart(CHART_TYPE_MAP[chartType] ?? CHART_TYPE_MAP.bar, data, {
-      x: CHART_BOX.x,
-      y: CHART_BOX.y,
-      w: CHART_BOX.w,
-      h: CHART_BOX.h,
+      x: layout.chartBox.x,
+      y: layout.chartBox.y,
+      w: layout.chartBox.w,
+      h: layout.chartBox.h,
       chartColors: CHART_COLORS,
       showLegend: false,
       catAxisLabelColor: COLORS.muted,
       valAxisLabelColor: COLORS.muted,
       catAxisLabelFontFace: FONT_FAMILY,
       valAxisLabelFontFace: FONT_FAMILY,
-      catAxisLabelFontSize: scaled(11, tone),
-      valAxisLabelFontSize: scaled(11, tone),
+      catAxisLabelFontSize: scaled(getChartAxisLabelFontSize(layout.theme), tone),
+      valAxisLabelFontSize: scaled(getChartAxisLabelFontSize(layout.theme), tone),
       catAxisLineColor: COLORS.border,
       valAxisLineColor: COLORS.border,
       catAxisLineSize: 1,
@@ -346,7 +454,7 @@ const addChartContent = (
       valGridLine: { color: COLORS.grid, size: 1, style: 'solid' },
     });
   } catch {
-    addChartPlaceholder(slide, tone);
+    addChartPlaceholder(slide, tone, layout);
   }
 };
 
@@ -357,8 +465,8 @@ const applyNotes = (slide: PptxGenJS.Slide, notes?: string) => {
   }
 };
 
-const estimateCharsPerLine = (fontSize: number) => {
-  const widthPoints = BODY_BOX.w * POINTS_PER_INCH;
+const estimateCharsPerLine = (fontSize: number, layout: PptxLayout) => {
+  const widthPoints = layout.bodyBox.w * POINTS_PER_INCH;
   const avgCharWidth = fontSize * CHAR_WIDTH_FACTOR;
   return Math.max(1, Math.floor(widthPoints / avgCharWidth));
 };
@@ -373,13 +481,15 @@ const estimateParagraphLines = (paragraph: string, charsPerLine: number) => {
 const splitBodyTextIntoChunks = (
   text: string,
   tone: ToneStyle,
+  layout: PptxLayout,
   options?: { fontSize?: number; lineSpacing?: number },
 ) => {
   if (!hasVisibleText(text)) return [text];
-  const fontSize = scaled(options?.fontSize ?? BODY_FONT_SIZE, tone);
-  const charsPerLine = estimateCharsPerLine(fontSize);
+  const fontSize = scaled(options?.fontSize ?? layout.theme.bodyFontSize, tone);
+  const charsPerLine = estimateCharsPerLine(fontSize, layout);
   const lineHeightInches =
-    (fontSize * (options?.lineSpacing ?? BODY_LINE_SPACING)) / POINTS_PER_INCH;
+    (fontSize * (options?.lineSpacing ?? layout.theme.bodyLineSpacing)) /
+    POINTS_PER_INCH;
   const paragraphs = text.split(/\n\n/);
   const chunks: string[] = [];
   let current: string[] = [];
@@ -391,7 +501,7 @@ const splitBodyTextIntoChunks = (
     if (current.length === 0) {
       current.push(paragraph);
       currentLines = paragraphLines;
-      if (paragraphHeight > BODY_MAX_HEIGHT) {
+      if (paragraphHeight > layout.bodyMaxHeight) {
         chunks.push(current.join('\n\n'));
         current = [];
         currentLines = 0;
@@ -401,11 +511,11 @@ const splitBodyTextIntoChunks = (
 
     const nextLines = currentLines + 1 + paragraphLines;
     const nextHeight = nextLines * lineHeightInches;
-    if (nextHeight > BODY_MAX_HEIGHT) {
+    if (nextHeight > layout.bodyMaxHeight) {
       chunks.push(current.join('\n\n'));
       current = [paragraph];
       currentLines = paragraphLines;
-      if (paragraphHeight > BODY_MAX_HEIGHT) {
+      if (paragraphHeight > layout.bodyMaxHeight) {
         chunks.push(current.join('\n\n'));
         current = [];
         currentLines = 0;
@@ -429,18 +539,79 @@ const buildContinuedTitle = (title: string) => {
   return `${title} (continued)`;
 };
 
+const addSlideFooter = (
+  slide: PptxGenJS.Slide,
+  context: FooterContext,
+  slideNumber: number,
+  tone: ToneStyle,
+  layout: PptxLayout,
+) => {
+  const fontSize = scaled(layout.theme.footerFontSize, tone);
+  const baseY = layout.slideHeight - layout.marginBottom + 0.15;
+  slide.addText(`Generated: ${context.timestamp}`, {
+    x: layout.marginX,
+    y: baseY,
+    w: layout.contentWidth,
+    fontSize,
+    fontFace: FONT_FAMILY,
+    color: COLORS.muted,
+    align: 'right',
+    valign: 'middle',
+    lineSpacingMultiple: layout.theme.footerLineSpacing,
+  });
+  slide.addText(`${context.docTitle} • Slide ${slideNumber} of ${context.totalSlides}`, {
+    x: layout.marginX,
+    y: baseY + layout.theme.footerMarginY,
+    w: layout.contentWidth,
+    fontSize,
+    fontFace: FONT_FAMILY,
+    color: COLORS.muted,
+    align: 'right',
+    valign: 'middle',
+    lineSpacingMultiple: layout.theme.footerLineSpacing,
+  });
+};
+
+const countRenderedSlides = (
+  slide: PresentationExportSlide,
+  tone: ToneStyle,
+  layout: PptxLayout,
+) => {
+  const tableBlock = slide.contentBlocks.find(
+    (block): block is { kind: 'table' } & PresentationExportContentBlock =>
+      block.kind === 'table' && block.rows.length > 0,
+  );
+  if (tableBlock) return 1;
+  if (slide.slideType === 'title' || slide.slideType === 'insight' || slide.slideType === 'chart') {
+    return 1;
+  }
+  const bodyText = buildBodyText(slide.contentBlocks);
+  const fontSize = slide.isAppendix
+    ? layout.theme.appendixBodyFontSize
+    : layout.theme.bodyFontSize;
+  const chunks = splitBodyTextIntoChunks(bodyText, tone, layout, {
+    fontSize,
+    lineSpacing: layout.theme.bodyLineSpacing,
+  });
+  return chunks.length;
+};
+
 const renderPaginatedBodySlides = (
   pptx: PptxGenJS,
   exportSlide: PresentationExportSlide,
   tone: ToneStyle,
+  layout: PptxLayout,
   options: { isAppendix: boolean },
+  footerContext: FooterContext,
+  startSlideNumber: number,
 ) => {
   const bodyText = buildBodyText(exportSlide.contentBlocks);
-  // Paginate only within the fixed body area using deterministic line estimates.
-  const fontSize = options.isAppendix ? APPENDIX_BODY_FONT_SIZE : BODY_FONT_SIZE;
-  const chunks = splitBodyTextIntoChunks(bodyText, tone, {
+  const fontSize = options.isAppendix
+    ? layout.theme.appendixBodyFontSize
+    : layout.theme.bodyFontSize;
+  const chunks = splitBodyTextIntoChunks(bodyText, tone, layout, {
     fontSize,
-    lineSpacing: BODY_LINE_SPACING,
+    lineSpacing: layout.theme.bodyLineSpacing,
   });
   if (DEV_PPTX_LAYOUT_DEBUG) {
     const counts = chunks.map((chunk) => chunk.length).join(', ');
@@ -452,16 +623,18 @@ const renderPaginatedBodySlides = (
     const slide = pptx.addSlide();
     slide.background = { color: COLORS.background };
     if (options.isAppendix) {
-      addAppendixLabel(slide, tone);
+      addAppendixLabel(slide, tone, layout);
     }
     const title =
       index === 0 ? exportSlide.title : buildContinuedTitle(exportSlide.title);
-    addSlideTitle(slide, title, tone);
-    addBodyContent(slide, chunk, tone, {
+    addSlideTitle(slide, title, tone, layout);
+    addBodyContent(slide, chunk, tone, layout, {
       fontSize,
-      lineSpacing: BODY_LINE_SPACING,
-      paraSpacing: BODY_PARA_SPACING,
+      lineSpacing: layout.theme.bodyLineSpacing,
+      paraSpacing: layout.theme.bodyParagraphSpacing,
     });
+    const slideNumber = startSlideNumber + index;
+    addSlideFooter(slide, footerContext, slideNumber, tone, layout);
     if (index === 0) {
       applyNotes(slide, exportSlide.notes);
     }
@@ -472,6 +645,9 @@ const renderSlide = (
   pptx: PptxGenJS,
   exportSlide: PresentationExportSlide,
   tone: ToneStyle,
+  layout: PptxLayout,
+  footerContext: FooterContext,
+  slideNumberStart: number,
 ) => {
   const tableBlock = exportSlide.contentBlocks.find(
     (block): block is { kind: 'table' } & PresentationExportContentBlock =>
@@ -480,33 +656,71 @@ const renderSlide = (
   if (tableBlock) {
     const slide = pptx.addSlide();
     slide.background = { color: COLORS.background };
-    addSlideTitle(slide, exportSlide.title, tone);
-    const columnCount = Math.max(tableBlock.columns.length, 1);
-    const tableRows = [
-      tableBlock.columns.map((column, index) =>
-        formatTableCell(column || `Column ${index + 1}`),
-      ),
-      ...tableBlock.rows.slice(0, TABLE_SAMPLE_ROW_LIMIT).map((row) =>
-        row.map((cell) => formatTableCell(cell)),
-      ),
-    ].filter((row) => row.some((cell) => cell.length > 0));
+    addSlideTitle(slide, exportSlide.title, tone, layout);
+    const headerCells = tableBlock.columns.map((column, index) => ({
+      text: formatTableCell(column || `Column ${index + 1}`),
+      options: {
+        bold: true,
+        fontFace: FONT_FAMILY,
+        fontSize: scaled(11, tone),
+        color: COLORS.text,
+      },
+    }));
+    const dataRows = tableBlock.rows
+      .slice(0, TABLE_SAMPLE_ROW_LIMIT)
+      .map((row) =>
+        row.map((cell) => ({
+          text: formatTableCell(cell),
+          options: {
+            fontFace: FONT_FAMILY,
+            fontSize: scaled(11, tone),
+            color: COLORS.text,
+          },
+        })),
+      )
+      .filter((row) => row.some((cell) => cell.text.length > 0));
+    const tableRows = [headerCells, ...dataRows];
     if (tableRows.length > 1) {
-      slide.addTable(tableRows, {
-        x: BODY_BOX.x,
-        y: BODY_START_Y,
-        w: BODY_BOX.w,
-        h: BODY_BOX.h,
-        colW: BODY_BOX.w / columnCount,
+      const rowsWithFills = tableRows.map((row, rowIndex) =>
+        row.map((cell) => {
+          const fillColor =
+            rowIndex === 0
+              ? HEADER_ROW_FILL
+              : rowIndex % 2 === 0
+              ? STRIPE_ROW_FILL
+              : undefined;
+          return fillColor
+            ? {
+                text: cell.text,
+                options: {
+                  ...cell.options,
+                  fill: { color: fillColor },
+                },
+              }
+            : cell;
+        }),
+      );
+      const columnWidths = estimateTableColumnWidths(rowsWithFills, tone, layout);
+      const tableWidth = columnWidths.reduce((sum, width) => sum + width, 0);
+      const tableHeight = rowsWithFills.length * layout.theme.tableRowHeight;
+      slide.addTable(rowsWithFills as any, {
+        x: layout.bodyBox.x,
+        y: layout.bodyStartY,
+        w: tableWidth,
+        h: tableHeight,
+        colW: columnWidths,
         fontFace: FONT_FAMILY,
         fontSize: scaled(11, tone),
         color: COLORS.text,
         fill: 'FFFFFF',
-        align: 'center',
+        align: 'left',
         valign: 'middle',
+        rowH: layout.theme.tableRowHeight,
         border: { type: 'solid', pt: 1, color: COLORS.border },
         margin: 0.08,
       });
     }
+    addSlideFooter(slide, footerContext, slideNumberStart, tone, layout);
     applyNotes(slide, exportSlide.notes);
     return;
   }
@@ -516,10 +730,10 @@ const renderSlide = (
       slide.background = { color: COLORS.background };
       if (exportSlide.title.trim()) {
         slide.addText(exportSlide.title, {
-          x: TITLE_SLIDE_BOX.x,
-          y: TITLE_SLIDE_BOX.y,
-          w: TITLE_SLIDE_BOX.w,
-          h: TITLE_SLIDE_BOX.h,
+          x: layout.titleSlideBox.x,
+          y: layout.titleSlideBox.y,
+          w: layout.titleSlideBox.w,
+          h: layout.titleSlideBox.h,
           fontSize: scaled(40, tone),
           fontFace: FONT_FAMILY,
           color: COLORS.text,
@@ -527,35 +741,54 @@ const renderSlide = (
           align: 'center',
           valign: 'middle',
           // Tighter title leading keeps the hero slide decisive.
-          lineSpacingMultiple: TITLE_LINE_SPACING,
+          lineSpacingMultiple: layout.theme.titleLineSpacing,
         });
       }
+      addSlideFooter(slide, footerContext, slideNumberStart, tone, layout);
       applyNotes(slide, exportSlide.notes);
       break;
     }
     case 'insight': {
       const slide = pptx.addSlide();
       slide.background = { color: COLORS.background };
-      addSlideTitle(slide, exportSlide.title, tone);
-      addInsightBody(slide, buildBodyText(exportSlide.contentBlocks), tone);
+      addSlideTitle(slide, exportSlide.title, tone, layout);
+      addInsightBody(slide, buildBodyText(exportSlide.contentBlocks), tone, layout);
+      addSlideFooter(slide, footerContext, slideNumberStart, tone, layout);
       applyNotes(slide, exportSlide.notes);
       break;
     }
     case 'chart': {
       const slide = pptx.addSlide();
       slide.background = { color: COLORS.background };
-      addSlideTitle(slide, exportSlide.title, tone);
-      addChartContent(slide, exportSlide, tone);
+      addSlideTitle(slide, exportSlide.title, tone, layout);
+      addChartContent(slide, exportSlide, tone, layout);
+      addSlideFooter(slide, footerContext, slideNumberStart, tone, layout);
       applyNotes(slide, exportSlide.notes);
       break;
     }
     case 'appendix': {
-      renderPaginatedBodySlides(pptx, exportSlide, tone, { isAppendix: true });
+      renderPaginatedBodySlides(
+        pptx,
+        exportSlide,
+        tone,
+        layout,
+        { isAppendix: true },
+        footerContext,
+        slideNumberStart,
+      );
       break;
     }
     case 'body':
     default: {
-      renderPaginatedBodySlides(pptx, exportSlide, tone, { isAppendix: false });
+      renderPaginatedBodySlides(
+        pptx,
+        exportSlide,
+        tone,
+        layout,
+        { isAppendix: false },
+        footerContext,
+        slideNumberStart,
+      );
       break;
     }
   }
@@ -574,9 +807,29 @@ export const buildPresentationPptx = (
     lang: 'en-US',
   };
 
-  const tone = TONE_STYLES[exportModel.tone] ?? TONE_STYLES.executive;
+  const theme = getExportThemeForTone(exportModel.tone);
+  const tone = buildToneStyle(theme);
+  const layout = createPptxLayout(theme);
+  const generatedAt = new Date();
+  const timestamp = formatFooterTimestamp(generatedAt);
+  const docTitle =
+    exportModel.documentTitle && exportModel.documentTitle.trim().length
+      ? exportModel.documentTitle
+      : 'EZWrite Presentation';
+  const totalSlides = exportModel.slides.reduce(
+    (sum, slide) => sum + countRenderedSlides(slide, tone, layout),
+    0,
+  );
+  let slideCursor = 0;
   exportModel.slides.forEach((slide) => {
-    renderSlide(pptx, slide, tone);
+    const slideNumberStart = slideCursor + 1;
+    const footerContext: FooterContext = {
+      docTitle,
+      timestamp,
+      totalSlides,
+    };
+    renderSlide(pptx, slide, tone, layout, footerContext, slideNumberStart);
+    slideCursor += countRenderedSlides(slide, tone, layout);
   });
 
   return pptx;

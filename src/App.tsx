@@ -10,6 +10,7 @@ import { QuantumSheetAIPanel } from './components/Spreadsheet/QuantumSheetAIPane
 import { TableOfContents } from './components/TOC/TableOfContents';
 import { useEditorStore, type Document } from './stores/editorStore';
 import { useDataStoreStore } from './stores/dataStoreStore';
+import { useAssertionStore } from './stores/assertionStore';
 import './components/Tables/NotionTable.css';
 import { type Suggestion } from './commandPalette/suggestions/AISuggestionGenerator';
 import { TextPreviewPayload } from './ai/previewTypes';
@@ -28,7 +29,11 @@ import {
   type PresentationTone,
 } from './Services/presentationPreviewState';
 import { buildPresentationExportModel } from './Services/presentationExportModel';
-import { buildPresentationPptxBuffer } from './Services/presentationPptxExporter';
+import {
+  buildPresentationPptxBuffer,
+  PresentationExportFormat,
+} from './Services/presentationPptxExporter';
+import { buildPresentationPdfBuffer } from './Services/presentationPdfExporter';
 import {
   resolveChartBlock,
   resolveDerivedTableSourceRange,
@@ -93,18 +98,27 @@ const sanitizeFileName = (value?: string) => {
   return cleaned || 'Presentation';
 };
 
-const deliverPptxFile = async (
+const deliverPresentationFile = async (
   buffer: Uint8Array,
   baseName: string,
+  format: PresentationExportFormat,
 ): Promise<string | 'web' | null> => {
-  const fileName = baseName.endsWith('.pptx') ? baseName : `${baseName}.pptx`;
+  const extension = format === 'pdf' ? '.pdf' : '.pptx';
+  const mimeType =
+    format === 'pdf'
+      ? 'application/pdf'
+      : 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  const fileName =
+    baseName.toLowerCase().endsWith(extension)
+      ? baseName
+      : `${baseName}${extension}`;
   const isTauri = typeof window !== 'undefined' && Boolean((window as Window).__TAURI__);
   if (isTauri) {
     try {
       const { save } = await import('@tauri-apps/plugin-dialog');
       const { writeFile } = await import('@tauri-apps/plugin-fs');
       const filePath = await save({
-        filters: [{ name: 'PowerPoint', extensions: ['pptx'] }],
+        filters: [{ name: format === 'pdf' ? 'PDF' : 'PowerPoint', extensions: [extension.slice(1)] }],
         defaultPath: fileName,
       });
       if (!filePath) {
@@ -118,9 +132,7 @@ const deliverPptxFile = async (
     }
   }
 
-  const blob = new Blob([buffer], {
-    type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  });
+  const blob = new Blob([buffer], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -244,6 +256,7 @@ function App() {
   const [presentationCondensedOverrides, setPresentationCondensedOverrides] = useState<
     Record<string, string>
   >({});
+  const [assertionFilter, setAssertionFilter] = useState<'all' | 'flagged'>('all');
   const [audienceVariant, setAudienceVariant] = useState<AudienceVariant>(
     DEFAULT_AUDIENCE_VARIANT,
   );
@@ -252,6 +265,28 @@ function App() {
 
   // 🗄️ INITIALIZE CENTRAL DATA STORE
   const { dataStore, initDataStore } = useDataStoreStore();
+  const assertions = useAssertionStore((state) => state.assertions);
+  const evaluationResults = useAssertionStore((state) => state.evaluationResults);
+  const flaggedAssertions = useMemo(
+    () =>
+      assertions.filter((assertion) => {
+        const evaluation = evaluationResults.get(assertion.id);
+        return (
+          evaluation?.status === 'contradicted' ||
+          evaluation?.status === 'insufficient_data' ||
+          assertion.status === 'CONTRADICTED'
+        );
+      }),
+    [assertions, evaluationResults],
+  );
+  const hasFlaggedAssertions = flaggedAssertions.length > 0;
+  const hasInsufficientAssertions = useMemo(
+    () =>
+      flaggedAssertions.some(
+        (assertion) => evaluationResults.get(assertion.id)?.status === 'insufficient_data',
+      ),
+    [evaluationResults, flaggedAssertions],
+  );
 
   // Initialize DataStore when project is loaded
   useEffect(() => {
@@ -330,6 +365,67 @@ function App() {
     }, 3600);
   }, []);
 
+  useEffect(() => {
+    if (!hasFlaggedAssertions && assertionFilter === 'flagged') {
+      setAssertionFilter('all');
+    }
+  }, [assertionFilter, hasFlaggedAssertions]);
+
+  const handleAssertionSelect = useCallback(
+    (
+      assertion: { id: string; textBlockId: string; status?: string },
+      mode?: 'view' | 'edit',
+    ) => {
+      if (typeof document === 'undefined') return;
+      const target =
+        document.querySelector<HTMLElement>(
+          `.qs-block-shell[data-block-id="${assertion.textBlockId}"]`,
+        ) ??
+      document.querySelector<HTMLElement>(
+        `.canvas-block[data-block-id="${assertion.textBlockId}"]`,
+      );
+    if (target) {
+      target.classList.add('traceability-highlight');
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.focus({ preventScroll: true });
+        window.setTimeout(() => {
+          target.classList.remove('traceability-highlight');
+        }, 1600);
+      }
+      const evaluation = evaluationResults.get(assertion.id);
+      const shouldEdit =
+        mode === 'edit' ||
+        evaluation?.status === 'contradicted' ||
+        assertion.status === 'CONTRADICTED';
+      window.dispatchEvent(
+        new CustomEvent('assertion-open', {
+          detail: { assertionId: assertion.id, mode: shouldEdit ? 'edit' : 'view' },
+        }),
+      );
+    },
+    [evaluationResults],
+  );
+
+  const handleReviewAssertions = useCallback(() => {
+    const contradicted = flaggedAssertions.find(
+      (assertion) =>
+        evaluationResults.get(assertion.id)?.status === 'contradicted' ||
+        assertion.status === 'CONTRADICTED',
+    );
+    if (contradicted) {
+      handleAssertionSelect(contradicted, 'edit');
+      return;
+    }
+    if (flaggedAssertions.length === 1) {
+      handleAssertionSelect(flaggedAssertions[0]);
+      return;
+    }
+    setAssertionFilter('flagged');
+    if (typeof document === 'undefined') return;
+    const target = document.querySelector<HTMLElement>('#assertions-panel');
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [evaluationResults, flaggedAssertions, handleAssertionSelect]);
+
   const handleTogglePresentationSlide = useCallback((slideId: string) => {
     setRemovedSlideIds((prev) => {
       const next = new Set(prev);
@@ -393,8 +489,19 @@ function App() {
   const includedSlideCount = presentationSource
     ? presentationSource.map.slides.filter((slide) => !removedSlideIds.has(slide.slideId)).length
     : 0;
+  const exportBlockedReason = hasFlaggedAssertions
+    ? 'This document contains assertions that cannot be evaluated. Resolve all contradicted or insufficient-data assertions before export.'
+    : null;
 
-  const handlePresentationExport = useCallback(async () => {
+const handlePresentationExport = useCallback(async (format: PresentationExportFormat) => {
+    if (hasFlaggedAssertions) {
+      setExportStatus({
+        kind: 'error',
+        message:
+          'This document contains assertions that cannot be evaluated. Resolve all contradicted or insufficient-data assertions before export.',
+      });
+      return;
+    }
     if (!presentationSource) {
       setExportStatus({
         kind: 'error',
@@ -438,21 +545,25 @@ function App() {
         source: presentationSource,
         removedSlideIds,
         contentResolver,
+        documentTitle: activeDoc?.title ?? 'EZWrite Presentation',
       });
-      const buffer = await buildPresentationPptxBuffer(exportModel);
+      const buffer =
+        format === 'pdf'
+          ? await buildPresentationPdfBuffer(exportModel)
+          : await buildPresentationPptxBuffer(exportModel);
       const fileNameBase = sanitizeFileName(activeDoc?.title);
-      const deliveryResult = await deliverPptxFile(buffer, fileNameBase);
+      const deliveryResult = await deliverPresentationFile(buffer, fileNameBase, format);
       if (!deliveryResult) {
         setExportStatus({
           kind: 'error',
-          message: 'PowerPoint export was canceled.',
+          message: `${format === 'pdf' ? 'PDF' : 'PowerPoint'} export was canceled.`,
         });
         return;
       }
       const successMessage =
         deliveryResult === 'web'
-          ? 'PowerPoint download triggered.'
-          : `PowerPoint saved to ${deliveryResult}.`;
+          ? `${format === 'pdf' ? 'PDF' : 'PowerPoint'} download triggered.`
+          : `${format === 'pdf' ? 'PDF' : 'PowerPoint'} saved to ${deliveryResult}.`;
       setExportStatus({
         kind: 'success',
         message: successMessage,
@@ -480,6 +591,7 @@ function App() {
     resolveInsightBlock,
     resolveSpreadsheetPlainText,
     setExportStatus,
+    hasFlaggedAssertions,
   ]);
 
   // Render appropriate editor based on document type
@@ -731,6 +843,9 @@ function App() {
             onSuggestionSelect={handleSuggestionSelect}
             onPreviewApply={canvasPreviewActions?.onApply}
             onPreviewCancel={canvasPreviewActions?.onCancel}
+            assertionFilter={assertionFilter}
+            onClearAssertionFilter={() => setAssertionFilter('all')}
+            onAssertionSelect={handleAssertionSelect}
             presentationSuggestion={{
               isVisible:
                 activeDoc?.type === 'canvas' &&
@@ -747,6 +862,22 @@ function App() {
         )}
 
         <div className="flex-1 flex flex-col overflow-hidden min-w-[600px]">
+          {hasFlaggedAssertions && (
+            <div className="assertion-contradiction-banner" role="status">
+              <span>
+                {hasInsufficientAssertions
+                  ? 'This document contains contradicted or insufficient-data assertions.'
+                  : 'This document contains contradicted assertions.'}
+              </span>
+              <button
+                type="button"
+                className="assertion-contradiction-link"
+                onClick={handleReviewAssertions}
+              >
+                Review assertions
+              </button>
+            </div>
+          )}
           <SystemTopBar
             undoRedoState={toolbarState}
             currentView={audienceVariant}
@@ -778,7 +909,9 @@ function App() {
             onClose={handlePresentationPreviewClose}
             onExport={handlePresentationExport}
             exportDisabled={includedSlideCount === 0}
+            exportBlockedReason={exportBlockedReason}
             exportStatus={presentationExportStatus}
+            onReviewAssertions={handleReviewAssertions}
             condensedSlideOverrides={presentationCondensedOverrides}
             onApplyCondensation={handleApplyCondensation}
             onRejectCondensation={handleRejectCondensation}

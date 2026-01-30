@@ -1,9 +1,10 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { ChartBlockView } from './ChartBlock';
 import { SpreadsheetBlock } from './SpreadsheetBlock';
 import { EditorSurface } from '../editor/EditorSurface';
 import { DerivedTableBlockView } from './DerivedTableBlock';
 import { InsightBlockContainer } from './InsightBlockContainer';
+import { CompoundBlockView } from './CompoundBlock';
 import {
   registerDerivedTableBlock,
   unregisterDerivedTableBlock,
@@ -14,12 +15,14 @@ import {
   BlockRendererOptions,
   BlockType,
   ChartBlock,
+  CompoundBlock,
   DerivedTableBlock,
   InsightBlock,
   SpreadsheetViewBlock,
   TextBlock,
 } from './blockTypes';
 import { useIsDocumentLocked } from '../lockState';
+import { useAssertionStore } from '../stores/assertionStore';
 
 const PlaceholderLayout: React.FC<{ children: React.ReactNode; label: string }> = ({
   children,
@@ -34,6 +37,11 @@ const PlaceholderLayout: React.FC<{ children: React.ReactNode; label: string }> 
 const renderTextBlock: BlockRenderer = (block, options) => {
   const textBlock = block as TextBlock;
   const isLocked = useIsDocumentLocked();
+  const assertionList = useAssertionStore((state) => state.assertions);
+  const assertions = useMemo(
+    () => assertionList.filter((item) => item.textBlockId === textBlock.id),
+    [assertionList, textBlock.id],
+  );
   return (
     <EditorSurface
       blockId={textBlock.id}
@@ -44,10 +52,12 @@ const renderTextBlock: BlockRenderer = (block, options) => {
       }
       onTextContextChange={options?.onTextContextChange}
       onTextActionRegister={options?.onTextActionRegister}
-      assertions={textBlock.assertions ?? []}
+      assertions={assertions}
       onMarkAssertion={(payload) =>
         options?.onTextMarkAssertion?.(textBlock.id, payload)
       }
+      onInspectAssertion={options?.onAssertionInspect}
+      pendingAssertionNodeId={options?.pendingAssertionNodeId ?? null}
     />
   );
 };
@@ -125,6 +135,17 @@ const renderInsightBlock = (block: BaseBlock, options?: BlockRendererOptions) =>
   );
 };
 
+const renderCompoundBlock = (block: BaseBlock, options?: BlockRendererOptions) => {
+  const compound = block as CompoundBlock;
+  return (
+    <CompoundBlockView
+      block={compound}
+      resolveBlockById={options?.resolveBlockById}
+      renderEmbeddedBlock={options?.renderEmbeddedBlock}
+    />
+  );
+};
+
 const renderUnknownBlock = (block: BaseBlock) => (
   <PlaceholderLayout label="Unknown block">
     <p>Unknown content type: {block.type}</p>
@@ -146,6 +167,7 @@ export const blockRegistry: Record<BlockType, BlockRenderer> = {
   chart: renderChartBlock,
   derived_table: renderDerivedTableBlock,
   insight: renderInsightBlock,
+  compound: renderCompoundBlock,
 };
 
 export const getBlockRenderer = (type: BlockType): BlockRenderer => {

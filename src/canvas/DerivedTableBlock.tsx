@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import type { DerivedTableBlock } from './blockTypes';
+import { DEFAULT_BLOCK_TITLES, type DerivedTableBlock } from './blockTypes';
 import { useIsDocumentLocked } from '../lockState';
 
 const DERIVED_TOOLTIP = 'This table is derived from a source range.';
@@ -32,6 +32,11 @@ export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
   onRequestTitleChange,
   onNavigateToSource,
 }) => {
+  const titlePlaceholder = DEFAULT_BLOCK_TITLES.derived_table;
+  const rawTitle = block.title ?? '';
+  const displayTitle = rawTitle === titlePlaceholder ? '' : rawTitle;
+  const hasExternalTitle = block.showTitle === true;
+  const showInternalTitle = !hasExternalTitle;
   const normalizeSourceId = (candidate?: string | null) =>
     candidate && candidate !== 'unknown' ? candidate : null;
   const primarySourceId =
@@ -43,6 +48,14 @@ export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
   const [isWorkOpen, setIsWorkOpen] = useState(false);
   const resolvedColumns = block.resolvedData?.columns ?? [];
   const resolvedRows = block.resolvedData?.rows ?? [];
+  const logic = block.logic ?? {
+    selectedColumns: [],
+    filters: [],
+    groupBy: [],
+    aggregations: [],
+    renames: {},
+    sortBy: [],
+  };
   const operationDescriptions = useMemo(() => {
     const entries: string[] = [];
     const {
@@ -52,7 +65,7 @@ export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
       aggregations,
       renames,
       sortBy,
-    } = block.logic;
+    } = logic;
     if (selectedColumns.length > 0) {
       entries.push(`Columns: ${selectedColumns.join(', ')}`);
     }
@@ -98,7 +111,7 @@ export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
       entries.push('No explicit operations recorded');
     }
     return entries;
-  }, [block.logic]);
+  }, [logic]);
 
   const isLocked = useIsDocumentLocked();
 
@@ -133,14 +146,19 @@ export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
   })();
 
   return (
-    <div className="derived-table-block">
+    <div
+      className={`derived-table-block${hasExternalTitle ? ' has-external-title' : ''}`}
+    >
       <div className="derived-table-header">
         <div className="derived-table-title-row">
-          <input
-            className="derived-table-title"
-            value={block.title}
-            onChange={(event) => onRequestTitleChange?.(event.target.value)}
-          />
+          {showInternalTitle ? (
+            <input
+              className="derived-table-title"
+              value={displayTitle}
+              placeholder={titlePlaceholder}
+              onChange={(event) => onRequestTitleChange?.(event.target.value)}
+            />
+          ) : null}
           <div className="derived-table-badge-row">
             <span className="derived-table-badge derived" title={DERIVED_TOOLTIP}>
               DERIVED

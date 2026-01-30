@@ -38,6 +38,7 @@ import {
   type ResolvedChartSeries,
 } from '../../Services/presentationContentRegistry';
 import './PresentationPreviewPanel.css';
+import type { PresentationExportFormat } from '../../Services/presentationPptxExporter';
 
 interface PresentationPreviewPanelProps {
   source: PresentationPreviewSource;
@@ -46,9 +47,11 @@ interface PresentationPreviewPanelProps {
   onToggleSlide: (slideId: string) => void;
   onToneChange: (tone: PresentationTone) => void;
   onClose: () => void;
-  onExport: () => void;
+  onExport: (format: PresentationExportFormat) => void;
   exportDisabled?: boolean;
   exportStatus?: { kind: 'success' | 'error'; message: string } | null;
+  exportBlockedReason?: string | null;
+  onReviewAssertions?: () => void;
   condensedSlideOverrides: Record<string, string>;
   onApplyCondensation: (slideId: string, condensedText: string) => void;
   onRejectCondensation: (slideId: string) => void;
@@ -112,6 +115,8 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
   onExport,
   exportDisabled = false,
   exportStatus = null,
+  exportBlockedReason = null,
+  onReviewAssertions,
   condensedSlideOverrides,
   onApplyCondensation,
   onRejectCondensation,
@@ -121,10 +126,12 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
     [source, removedSlideIds],
   );
   const hasIncludedSlides = outlineItems.some((item) => !item.isRemoved);
-  const isExportDisabled = exportDisabled || !hasIncludedSlides;
+  const isExportDisabled = exportDisabled || !hasIncludedSlides || Boolean(exportBlockedReason);
   const [exportState, setExportState] = useState<
     'idle' | 'exporting' | 'exported' | 'error'
   >('idle');
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportWrapperRef = useRef<HTMLDivElement | null>(null);
   const [activeCondenseSlideId, setActiveCondenseSlideId] = useState<string | null>(
     null,
   );
@@ -225,11 +232,31 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
     setFlowTooltipStyle(null);
   };
 
-  const handleExportClick = () => {
+  const handleExportToggle = () => {
+    if (exportState === 'exporting') return;
+    setExportMenuOpen((prev) => !prev);
+  };
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const handleDocumentClick = (event: MouseEvent) => {
+      if (
+        exportWrapperRef.current &&
+        !exportWrapperRef.current.contains(event.target as Node)
+      ) {
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleDocumentClick);
+    return () => document.removeEventListener('mousedown', handleDocumentClick);
+  }, [exportMenuOpen]);
+
+  const handleExportSelect = (format: PresentationExportFormat) => {
     if (isExportDisabled || exportState === 'exporting') return;
     clearExportTimer();
     setExportState('exporting');
-    onExport();
+    setExportMenuOpen(false);
+    onExport(format);
   };
 
   const parseCondensedBullets = (text: string) =>
@@ -454,10 +481,26 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
       case 'error':
         return 'Export failed';
       default:
-        return 'Export PowerPoint (.pptx)';
+        return 'Export Presentation';
+    }
+  })();
+  const exportPdfLabel = (() => {
+    switch (exportState) {
+      case 'exporting':
+        return 'Exporting...';
+      case 'exported':
+        return 'Exported';
+      case 'error':
+        return 'Export failed';
+      default:
+        return 'Export PDF';
     }
   })();
   const isButtonDisabled = isExportDisabled || exportState !== 'idle';
+  const exportMessage = exportBlockedReason ?? exportStatus?.message ?? null;
+  const exportMessageKind = exportBlockedReason
+    ? 'error'
+    : exportStatus?.kind ?? null;
 
   return (
       <aside
@@ -815,17 +858,65 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
         </section>
       </div>
       <div className="presentation-preview-footer">
-        <button
-          type="button"
-          className={`presentation-export-button${
-            exportState !== 'idle' ? ' is-busy' : ''
-          }`}
-          onClick={handleExportClick}
-          disabled={isButtonDisabled}
-          data-export-state={exportState}
-        >
-          <span className="presentation-export-label">{exportLabel}</span>
-        </button>
+        <div className="presentation-export-wrapper" ref={exportWrapperRef}>
+          {exportMessage ? (
+            <p
+              className={`presentation-export-status${
+                exportMessageKind === 'error' ? ' is-error' : ''
+              }`}
+            >
+              {exportMessage}
+              {exportBlockedReason && onReviewAssertions ? (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    className="presentation-export-link"
+                    onClick={onReviewAssertions}
+                  >
+                    Review assertions
+                  </button>
+                </>
+              ) : null}
+            </p>
+          ) : null}
+          <button
+            type="button"
+            className={`presentation-export-button${
+              exportState !== 'idle' ? ' is-busy' : ''
+            }`}
+            onClick={handleExportToggle}
+            disabled={isButtonDisabled}
+            data-export-state={exportState}
+            aria-haspopup="true"
+            aria-expanded={exportMenuOpen}
+          >
+            <span className="presentation-export-label">{exportLabel}</span>
+          </button>
+          {exportMenuOpen && (
+          <div
+            className="presentation-export-menu presentation-export-menu--dropup"
+            role="menu"
+          >
+              <button
+                type="button"
+                className="presentation-export-menu-item"
+                onClick={() => handleExportSelect('pptx')}
+                disabled={isButtonDisabled}
+              >
+                Export as PowerPoint (.pptx)
+              </button>
+              <button
+                type="button"
+                className="presentation-export-menu-item"
+                onClick={() => handleExportSelect('pdf')}
+                disabled={isButtonDisabled}
+              >
+                Export as PDF
+              </button>
+            </div>
+          )}
+        </div>
       </div>
       {hoveredFlowItem && flowTooltipText ? (
         <span

@@ -86,7 +86,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const mergedCells = blockStore((s) => s.mergedCells);
   const cellMergeMap = blockStore((s) => s.cellMergeMap);
   const headerRowEnabled = blockStore((s) => s.headerRowEnabled);
-  const selectedColumnId = blockStore((s) => s.selectedColumnId);
+  const selectedColumnIds = blockStore((s) => s.selectedColumnIds);
   const setColumnPaletteSelectedColumnId = blockStore((s) => s.setSelectedColumnId);
   const setSelectedColumnIds = blockStore((s) => s.setSelectedColumnIds);
   const columnHeaderColors = blockStore((s) => s.columnHeaderColors);
@@ -192,6 +192,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const [editingColumnId, setEditingColumnId] = useState<string | null>(null);
   const [editingColumnName, setEditingColumnName] = useState('');
   const pendingDeleteTimers = useRef<Map<string, number>>(new Map());
+  const columnSelectionAnchorRef = useRef<number | null>(null);
   const clipboardRef = useRef<{
     rowStart: number;
     colStart: number;
@@ -248,6 +249,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const rowsData = useMemo(() => table?.rowData || [], [table]);
   const rowIndexById = useMemo(() => new Map(rowsData.map((row, idx) => [row.id, idx])), [rowsData]);
   const colIndexById = useMemo(() => new Map(columns.map((col, idx) => [col.id, idx])), [columns]);
+  const selectedColumnIdSet = useMemo(() => new Set(selectedColumnIds), [selectedColumnIds]);
 
   const colCount = columns.length;
   const rowCount = rowsData.length;
@@ -286,7 +288,22 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const clearColumnSelection = useCallback(() => {
     setColumnPaletteSelectedColumnId(null);
     setSelectedColumnIds([]);
+    columnSelectionAnchorRef.current = null;
   }, [setColumnPaletteSelectedColumnId, setSelectedColumnIds]);
+  const sortColumnIdsByIndex = useCallback(
+    (ids: string[]) => {
+      if (ids.length <= 1) return ids;
+      return [...ids].sort((a, b) => {
+        const aIdx = colIndexById.get(a);
+        const bIdx = colIndexById.get(b);
+        if (aIdx == null && bIdx == null) return 0;
+        if (aIdx == null) return 1;
+        if (bIdx == null) return -1;
+        return aIdx - bIdx;
+      });
+    },
+    [colIndexById],
+  );
   const setColumnSelectionRange = useCallback(
     (startCol: number, endCol: number) => {
       if (rowCount === 0 || colCount === 0) {
@@ -318,6 +335,33 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       setColumnPaletteSelectedColumnId,
     ],
   );
+  const toggleColumnSelection = useCallback(
+    (colIndex: number, colId: string) => {
+      if (rowCount === 0 || colCount === 0) {
+        clearColumnSelection();
+        return;
+      }
+      const exists = selectedColumnIds.includes(colId);
+      const nextIds = exists
+        ? selectedColumnIds.filter((id) => id !== colId)
+        : [...selectedColumnIds, colId];
+      const normalized = sortColumnIdsByIndex(nextIds);
+      setSelectedColumnIds(normalized);
+      setColumnPaletteSelectedColumnId(normalized.length ? colId : null);
+      applySelectionBounds(0, rowCount - 1, colIndex, colIndex);
+      columnSelectionAnchorRef.current = colIndex;
+    },
+    [
+      applySelectionBounds,
+      clearColumnSelection,
+      colCount,
+      rowCount,
+      selectedColumnIds,
+      setSelectedColumnIds,
+      setColumnPaletteSelectedColumnId,
+      sortColumnIdsByIndex,
+    ],
+  );
   const selectRowRange = useCallback(
     (targetRow: number, extend: boolean) => {
       if (rowCount === 0 || colCount === 0) return;
@@ -342,8 +386,14 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const selectColumnRange = useCallback(
     (targetCol: number, extend: boolean) => {
       if (rowCount === 0 || colCount === 0) return;
-      const anchorCol =
-        extend && selectedCell?.colId ? colIndexById.get(selectedCell.colId) : null;
+      let anchorCol: number | null = null;
+      if (extend) {
+        if (columnSelectionAnchorRef.current !== null) {
+          anchorCol = columnSelectionAnchorRef.current;
+        } else if (selectedCell?.colId) {
+          anchorCol = colIndexById.get(selectedCell.colId) ?? null;
+        }
+      }
       const minCol =
         anchorCol !== null ? Math.min(anchorCol, targetCol) : targetCol;
       const maxCol =
@@ -378,16 +428,23 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       ) {
         return;
       }
+      const colId = getColId(col);
+      if (!colId) return;
       e.preventDefault();
+      if (e.metaKey || e.ctrlKey) {
+        toggleColumnSelection(col, colId);
+        return;
+      }
       if (e.shiftKey) {
         selectColumnRange(col, true);
       } else {
         setColumnSelectionRange(col, col);
       }
+      columnSelectionAnchorRef.current = col;
       columnDragAnchorRef.current = col;
       setIsColumnDragActive(true);
     },
-    [selectColumnRange, setColumnSelectionRange],
+    [getColId, selectColumnRange, setColumnSelectionRange, toggleColumnSelection],
   );
   // Auto-seed a first column if table has none, so the grid can render and accept data entry.
   useEffect(() => {
@@ -2059,6 +2116,8 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
             <div style={{ display: "flex", alignItems: "stretch" }}>
               {Array.from({ length: colCount }).map((_, idx) => {
                 const col = idx;
+                const colId = getColId(col);
+                const isSelected = !!colId && selectedColumnIdSet.has(colId);
                 return (
                   <div
                     key={`letter-${col}`}
@@ -2074,7 +2133,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                       justifyContent: "center",
                       fontWeight: 600,
                       fontSize: 11,
-                      backgroundColor: "#f3f4f6",
+                      backgroundColor: isSelected ? "#eef2ff" : "#f3f4f6",
                       border: "1px solid #e5e7eb",
                       borderBottom: "1px solid #e5e7eb",
                       userSelect: "none",
@@ -2116,7 +2175,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                     ? `Mostly: ${inferred.type} (conf ${(inferred.confidence * 100).toFixed(0)}%)`
                     : 'Type will be inferred';
                 const isEditing = !!colId && editingColumnId === colId;
-                const isSelected = !!colId && selectedColumnId === colId;
+                const isSelected = !!colId && selectedColumnIdSet.has(colId);
                 const headerColor = colId ? columnHeaderColors[colId] : undefined;
 
                 return (
@@ -2136,6 +2195,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                     }}
                     onFocus={() => {
                       setColumnSelectionRange(col, col);
+                      columnSelectionAnchorRef.current = col;
                     }}
                     style={{
                       width: getColumnWidth(col),
@@ -2363,6 +2423,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                       const col = idx;
                       const colId = getColId(col);
                       if (!rowId || !colId) return null;
+                      const isColumnSelected = selectedColumnIdSet.has(colId);
                       const mergeInfo = getMergeInfo(row, col);
                       const isMergedHidden = !!mergeInfo && !mergeInfo.isAnchor;
                       const isHeaderRow = headerRowEnabled && row === 0;
@@ -2402,7 +2463,10 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                                 ensureRow(row + 1);
                               }
                             }}
-                            isSelected={!isMergedHidden && selectedRange.has(`${rowId}:${colId}`)}
+                            isSelected={
+                              !isMergedHidden &&
+                              (selectedRange.has(`${rowId}:${colId}`) || isColumnSelected)
+                            }
                             isActive={selectedCell?.rowId === rowId && selectedCell?.colId === colId}
                             warnings={validationWarnings.get(`${rowId}:${colId}`)}
                             shouldEdit={pendingEditKey === `${rowId}:${colId}`}

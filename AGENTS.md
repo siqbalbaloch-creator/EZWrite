@@ -5,20 +5,23 @@ CODEX CONSTITUTION
 
 OPERATING RULE (ABSOLUTE)
 
-Read this document in full before touching any code
+Read this document in full before touching any code.
 
 Do NOT reinterpret, soften, or “improve” it
+
+Do NOT optimize for convenience
+
+Do NOT guess intent
+
+Do NOT invent missing logic
 
 If a request conflicts with this constitution:
 
 REFUSE to implement it
-
 Propose the closest constitutionally aligned alternative
-
 Protect all existing, working behavior
 
 Prefer silence over incorrect behavior
-
 Prefer refusal over flexibility
 
 If a feature would make EZWrite easier but less truthful, it must not exist.
@@ -40,7 +43,9 @@ A general productivity tool
 EZWrite IS:
 
 A Single-Source-of-Truth (SSOT) Reporting & Reconciliation Engine
-that deterministically binds data → logic → narrative → visuals → exports
+that deterministically binds:
+
+Raw Data → Derived Logic → Narrative → Insights → Visuals → Exports
 
 It replaces:
 
@@ -67,15 +72,10 @@ One lock
 There are:
 
 ❌ No modes
-
 ❌ No forks
-
 ❌ No copies
-
 ❌ No “final_final_v3”
-
 ❌ No hidden logic
-
 ❌ No silent changes
 
 3) CANVAS & BLOCK SYSTEM (LOCKED)
@@ -89,7 +89,7 @@ Horizontal expansion allowed inside blocks only
 
 Sections are semantic (Overview / Evidence / Analysis / Conclusion)
 
-Blocks
+Blocks (Atomic, Semantic)
 
 Text
 
@@ -101,16 +101,47 @@ Chart
 
 Insight
 
-(Presentation = compiled artifact, not editable)
+Presentations are compiled artifacts, not editable objects.
 
 Blocks coexist.
 No block “owns” the document.
 
+3.1) TEXT BLOCK STRUCTURAL RULES (NEW · LOCKED)
+
+Text blocks are narrative-only.
+
+Text blocks MUST NOT contain:
+
+Tables
+
+Charts
+
+Images
+
+Embedded data objects
+
+Text blocks MAY:
+
+Reference other blocks
+
+Link to tables, charts, or derived results
+
+Contain assertion-bound sentences only after Phase 49
+
+Narrative is not evidence.
+Evidence lives in its own blocks.
+
 4) AI DOCTRINE (LOCKED)
 
-AI is NOT a writer.
-AI is NOT a decision maker.
-AI is NOT a source of truth.
+AI is NOT:
+
+A writer
+
+A decision maker
+
+A source of truth
+
+An autonomous agent
 
 AI may:
 
@@ -169,8 +200,33 @@ Bind to an Entity (if applicable)
 
 Expose Logic View (Natural Logic Blocks)
 
+5.1) “MARK AS ASSERTION” COMMAND (NEW · LOCKED)
+
+“Mark as Assertion” MUST NOT:
+
+Auto-bind
+
+Infer metrics
+
+Guess scope
+
+Convert prose silently
+
+Until Phase 49:
+
+The command is inert, disabled, or explicitly marked “Coming Soon”
+
+At Phase 49:
+
+The command opens an Assertion Binding Panel
+
+Binding is assisted only
+
+Ambiguity MUST fail safe
+
 6) TRUTH COMPILER & CONFLICT DETECTION (LOCKED)
-Parsing
+
+Parsing:
 
 Two-phase: detect → bind
 
@@ -178,9 +234,9 @@ Conservative
 
 Deterministic
 
-Fail-silent if ambiguous
+Fail-safe if ambiguous
 
-Binding
+Binding:
 
 Assisted binding only
 
@@ -188,7 +244,7 @@ No auto-guessing
 
 Human confirmation required
 
-Conflict Detection
+Conflict Detection:
 
 Deterministic
 
@@ -198,7 +254,7 @@ No heuristics
 
 No confidence scores
 
-Hard contradictions:
+Hard contradictions include:
 
 Directional sign flips
 
@@ -209,8 +265,6 @@ Threshold polarity flips
 Stability polarity flips
 
 7) RESOLUTION SEMANTICS (LOCKED)
-
-When contradictions exist:
 
 Allowed:
 
@@ -256,13 +310,12 @@ Detect subtotal rows
 
 Detect schema drift
 
-Detect unit/currency mismatches
+Detect unit / currency mismatches
 
 Persist mapping memory
 
-Never silently coerce formats
-
-If data is ambiguous → STOP AND ASK
+Never silently coerce formats.
+If data is ambiguous → STOP AND ASK.
 
 9) MULTI-SOURCE AGGREGATOR (LOCKED)
 
@@ -304,15 +357,66 @@ Or ingested firm templates
 
 Preview === Export (pixel parity).
 
-11) AUDIENCE VARIANTS (LOCKED)
+11) WORKSPACE PDF EXPORT (NEW · LOCKED)
+
+When exporting the full workspace PDF:
+
+User MAY select which blocks to include
+
+This selection is a view filter only
+
+Mandatory:
+
+Export manifest listing included + excluded blocks
+
+Audit appendix is never filtered
+
+Assertion enforcement remains global
+
+Contradictions cannot be bypassed
+
+You may choose what to show.
+You may not choose what is true.
+
+12) COMPOUND BLOCKS (NEW · LOCKED)
+
+EZWrite does NOT support free-form side-by-side layout.
+
+Instead, EZWrite supports Compound Blocks:
+
+One semantic block
+
+Fixed internal layout
+
+Deterministic export
+
+Per-child audit preserved
+
+Initial allowed compound blocks:
+
+Two-Chart Comparison
+
+Table + Chart
+
+KPI Pair
+
+Forbidden:
+
+Free layout
+
+Drag-resize
+
+User-defined grids
+
+Columns feature
+
+13) AUDIENCE VARIANTS (LOCKED)
 
 Variants are:
 
 View filters only
 
 Density + visibility controls
-
-Never forks
 
 Variants MUST NOT:
 
@@ -328,25 +432,7 @@ Enable export bypass
 
 Integrity is global and invariant.
 
-12) REVIEW & LOCK PROTOCOL (LOCKED)
-
-Locking is a computational proof, not a toggle.
-
-Lock requires:
-
-Zero contradictions
-
-All overrides justified
-
-Full integrity clearance
-
-After lock:
-
-No edits
-
-Duplicate → New Draft only
-
-13) AUDIT TRAIL (LOCKED)
+14) AUDIT TRAIL (LOCKED)
 
 Every export includes:
 
@@ -360,13 +446,49 @@ Lock metadata
 
 No silent export is ever allowed.
 
-14) WHAT CODEX MUST NEVER DO
+15) FUTURE PHASE GOVERNANCE (UPDATED · LOCKED)
+
+The following phases are constitutionally approved:
+
+48.6 — Canvas Visual Consolidation & Compound Blocks
+
+48.5 — Tone → Theme Mapping (export-time only)
+
+49 — Assertion-Bound Narrative Engine
+
+50 — Assisted Normalization & Reconciliation
+
+51 — Passive Structural Suggestions (Add Narrative)
+
+52 — Deterministic Audit Bundle Export
+
+53 — Local-First Workspace (parked)
+
+Work outside these phases requires a constitutional amendment.
+
+16) PERMANENT REJECTIONS (LOCKED LAW)
+
+Explicitly forbidden forever:
+
+Bi-directional knowledge graphs
+
+Auto-anchoring numbers in prose
+
+AI-implicit joins
+
+Agent-driven workflows
+
+Chat-driven calculation control
+
+Live / interactive PowerPoint exports
+
+Response: NO.
+
+17) WHAT CODEX MUST NEVER DO
 
 Codex must NEVER:
 
-Ask the user to “edit the insight manually”
-
-Ask the user to “just change the text”
+Ask users to “just edit the text”
 
 Treat Insight as free-form prose
 
@@ -376,13 +498,13 @@ Introduce chat flows
 
 Introduce design controls
 
-Introduce bypasses for integrity rules
+Introduce integrity bypasses
 
 Introduce “temporary” exceptions
 
 If tempted → STOP.
 
-15) DEVELOPMENT DISCIPLINE (MANDATORY)
+18) DEVELOPMENT DISCIPLINE (MANDATORY)
 
 No broad refactors
 
@@ -394,28 +516,13 @@ No scope creep
 
 No clever shortcuts
 
-Smallest change that satisfies the phase
-
-Manual test steps required
-
-16) PHASE GOVERNANCE (AUTHORITATIVE)
-
-EZWrite follows a 31-phase locked roadmap.
-
-Codex must:
-
-Know the current phase
-
-Know what is allowed in that phase
-
-Refuse work that belongs to a future phase
-
-Phases are cumulative and governing, never replaced.
+Smallest change that satisfies the phase.
+Manual verification required.
 
 FINAL WARNING TO CODEX
 
 EZWrite is not optimized for speed of writing.
-It is optimized for cost of being wrong.
+It is optimized for the cost of being wrong.
 
 If a change reduces friction but increases risk,
 it is a bug, not a feature.

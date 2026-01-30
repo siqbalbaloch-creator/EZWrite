@@ -60,6 +60,34 @@ body {
   min-height: 0;
 }
 
+.assertion-contradiction-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: rgba(254, 242, 242, 0.95);
+  border-bottom: 1px solid rgba(248, 113, 113, 0.4);
+  color: #991b1b;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.assertion-contradiction-link {
+  border: none;
+  background: transparent;
+  color: #b91c1c;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+}
+
+.assertion-contradiction-link:hover {
+  color: #7f1d1d;
+}
+
 @keyframes editor-mode-fade {
   from {
     opacity: 0;
@@ -203,18 +231,22 @@ body {
 
 .derived-table-block {
   position: relative;
-  border-radius: 12px;
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  padding: 16px;
-  background: #ffffff;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  padding: 18px;
+  background: transparent;
   box-shadow: none;
   transition: border 120ms ease, background 120ms ease;
 }
 
+.derived-table-block.has-external-title {
+  padding-top: 0;
+}
+
 .derived-table-block:hover {
-  border-color: rgba(15, 23, 42, 0.14);
+  border-color: rgba(15, 23, 42, 0.1);
   box-shadow: none;
-  background: #fafafa;
+  background: transparent;
 }
 
 .derived-table-wrapper {
@@ -235,18 +267,22 @@ body {
 }
 
 .derived-table-title {
-  font-size: 1rem;
+  font-size: 0.95rem;
   border: none;
-  border-bottom: 1px solid rgba(15, 23, 42, 0.2);
+  border-bottom: 1px solid transparent;
   padding: 4px 6px;
   min-width: 200px;
   background: transparent;
   font-weight: 600;
 }
 
+.derived-table-title:hover {
+  border-bottom-color: rgba(15, 23, 42, 0.12);
+}
+
 .derived-table-title:focus {
   outline: none;
-  border-color: rgba(59, 130, 246, 0.6);
+  border-color: #e2e8f0;
 }
 
 .derived-table-badge-row {
@@ -277,8 +313,8 @@ body {
 }
 
 .derived-table-metadata {
-  font-size: 0.85rem;
-  color: rgba(15, 23, 42, 0.7);
+  font-size: 0.8rem;
+  color: rgba(15, 23, 42, 0.6);
   margin-top: 4px;
 }
 
@@ -298,7 +334,7 @@ body {
 .derived-table-content table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   color: #0f172a;
 }
 
@@ -311,14 +347,14 @@ body {
 
 .derived-table-content th {
   font-weight: 700;
-  color: #475569;
-  font-size: 0.8rem;
+  color: #64748b;
+  font-size: 0.75rem;
   letter-spacing: 0.02em;
   text-transform: uppercase;
 }
 
 .derived-table-empty {
-  padding: 24px;
+  padding: 28px;
   text-align: center;
   color: #475569;
   font-size: 0.95rem;
@@ -332,9 +368,10 @@ body {
   border: 1px solid rgba(15, 23, 42, 0.15);
   padding: 6px 12px;
   border-radius: 999px;
-  background: #ffffff;
+  background: transparent;
   cursor: pointer;
-  font-weight: 600;
+  font-weight: 500;
+  font-size: 0.82rem;
 }
 
 .derived-table-work-content {
@@ -422,10 +459,10 @@ body {
 
 .insight-block {
   position: relative;
-  border-radius: 12px;
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  padding: 16px;
-  background: #ffffff;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  padding: 18px;
+  background: transparent;
   box-shadow: none;
   display: flex;
   flex-direction: column;
@@ -457,8 +494,8 @@ body {
 .insight-block-select {
   padding: 4px 10px;
   border-radius: 999px;
-  border: 1px solid #d1d5db;
-  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: transparent;
   font-size: 0.8rem;
   color: #111827;
 }
@@ -526,8 +563,8 @@ body {
 
 .insight-block-title {
   margin: 0;
-  font-size: 1.05rem;
-  font-weight: 600;
+  font-size: 1.1rem;
+  font-weight: 700;
   color: #0f172a;
   line-height: 1.35;
 }

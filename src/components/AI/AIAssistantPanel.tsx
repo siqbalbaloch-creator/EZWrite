@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Settings } from 'lucide-react';
 import { useEditorStore } from '../../stores/editorStore';
 import { type Suggestion } from '../../commandPalette/suggestions/AISuggestionGenerator';
 import { TextPreviewPayload } from '../../ai/previewTypes';
 import type { GuidanceHint } from '../../ai/guidance/guidanceAnalyzer';
+import { useAssertionStore } from '../../stores/assertionStore';
+import type { Assertion } from '../../truth/assertions';
 import './AIAssistantPanel.css';
 
 interface AIAssistantPanelProps {
@@ -13,6 +15,9 @@ interface AIAssistantPanelProps {
   onSuggestionSelect?: (suggestion: Suggestion) => void;
   onPreviewApply?: () => void;
   onPreviewCancel?: () => void;
+  assertionFilter?: 'all' | 'flagged';
+  onClearAssertionFilter?: () => void;
+  onAssertionSelect?: (assertion: Assertion) => void;
   presentationSuggestion?: {
     isVisible: boolean;
     isPreviewOpen: boolean;
@@ -31,6 +36,9 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
   onSuggestionSelect,
   onPreviewApply,
   onPreviewCancel,
+  assertionFilter = 'all',
+  onClearAssertionFilter,
+  onAssertionSelect,
   presentationSuggestion,
   hasDenseSlides = false,
   previewRevisionKey = '',
@@ -38,6 +46,8 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
 }) => {
   const { getActiveDocument } = useEditorStore();
   const activeDoc = getActiveDocument();
+  const assertions = useAssertionStore((state) => state.assertions);
+  const evaluationResults = useAssertionStore((state) => state.evaluationResults);
   const guidance = guidanceHints;
   const [dismissedGuidanceIds, setDismissedGuidanceIds] = useState<string[]>([]);
   const guidanceKeyRef = useRef<string>('');
@@ -95,6 +105,64 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
     Boolean(previewRevisionKey) &&
     dismissedDenseKey !== previewRevisionKey;
   const showReadinessCard = !hasPresentationIntent && showPresentationSuggestion;
+  const assertionTypeLabel = useMemo(
+    () => ({
+      directional: 'Directional',
+      threshold: 'Threshold',
+      rank: 'Rank',
+    }),
+    [],
+  );
+  const sortedAssertions = useMemo(
+    () => assertions.slice().sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)),
+    [assertions],
+  );
+  const resolveAssertionStatus = useCallback(
+    (assertion: Assertion) => {
+      const evaluation = evaluationResults.get(assertion.id);
+      if (evaluation?.status === 'insufficient_data') return 'insufficient_data';
+      if (evaluation?.status === 'contradicted' || assertion.status === 'CONTRADICTED') {
+        return 'contradicted';
+      }
+      return 'valid';
+    },
+    [evaluationResults],
+  );
+
+  const filteredAssertions = useMemo(() => {
+    if (assertionFilter !== 'flagged') return sortedAssertions;
+    return sortedAssertions.filter((assertion) => {
+      const status = resolveAssertionStatus(assertion);
+      return status === 'contradicted' || status === 'insufficient_data';
+    });
+  }, [assertionFilter, resolveAssertionStatus, sortedAssertions]);
+  const truncateStatement = useCallback((text: string, limit = 88) => {
+    const safe = text.trim();
+    if (safe.length <= limit) return safe;
+    return `${safe.slice(0, Math.max(0, limit - 3))}...`;
+  }, []);
+
+  const handleAssertionJump = useCallback((assertion: Assertion) => {
+    if (onAssertionSelect) {
+      onAssertionSelect(assertion);
+      return;
+    }
+    if (typeof document === 'undefined') return;
+    const target =
+      document.querySelector<HTMLElement>(
+        `.qs-block-shell[data-block-id="${assertion.textBlockId}"]`,
+      ) ??
+      document.querySelector<HTMLElement>(
+        `.canvas-block[data-block-id="${assertion.textBlockId}"]`,
+      );
+    if (!target) return;
+    target.classList.add('traceability-highlight');
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    target.focus({ preventScroll: true });
+    window.setTimeout(() => {
+      target.classList.remove('traceability-highlight');
+    }, 1600);
+  }, [onAssertionSelect]);
 
   useEffect(() => {
     if (!previewRevisionKey) {
@@ -181,6 +249,69 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
             </div>
           </section>
         )}
+        <section className="ai-assertions-section" id="assertions-panel">
+          <div className="ai-section-heading">
+            <span>Assertions</span>
+            <span className="ai-section-pill">
+              {sortedAssertions.length} total
+            </span>
+          </div>
+          {assertionFilter === 'flagged' && (
+            <div className="ai-assertions-filter">
+              <span>Showing flagged assertions</span>
+              <button
+                type="button"
+                className="ai-assertions-filter-reset"
+                onClick={() => onClearAssertionFilter?.()}
+              >
+                Show all
+              </button>
+            </div>
+          )}
+          {filteredAssertions.length === 0 ? (
+            <p className="ai-empty-state">
+              {assertionFilter === 'flagged'
+                ? 'No flagged assertions right now.'
+                : 'No assertions captured yet.'}
+            </p>
+          ) : (
+            <div className="ai-assertions-list">
+              {filteredAssertions.map((assertion) => {
+                const statusKey = resolveAssertionStatus(assertion);
+                const statusLabel =
+                  statusKey === 'insufficient_data'
+                    ? 'Insufficient data'
+                    : statusKey === 'contradicted'
+                      ? 'Contradicted'
+                      : 'Valid';
+                return (
+                <button
+                  key={assertion.id}
+                  type="button"
+                  className="ai-assertion-item"
+                  onClick={() => handleAssertionJump(assertion)}
+                >
+                  <div className="ai-assertion-row">
+                    <span className="ai-assertion-text">
+                      {truncateStatement(
+                        assertion.statement?.trim() ||
+                          'Assertion sentence unavailable',
+                      )}
+                    </span>
+                    <span className={`ai-assertion-status ai-assertion-status--${statusKey}`}>
+                      {statusLabel}
+                    </span>
+                  </div>
+                  <span className="ai-assertion-meta">
+                    {assertion.metricLabel || 'Metric'} |{' '}
+                    {assertionTypeLabel[assertion.type] ?? 'Assertion'}
+                  </span>
+                </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
         {showDenseSuggestion && (
           <section className="ai-presentation-card">
             <p className="ai-presentation-card-title">

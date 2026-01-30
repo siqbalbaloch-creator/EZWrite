@@ -63,6 +63,7 @@ export type PresentationExportModel = {
   presentationId: string;
   tone: PresentationTone;
   slides: PresentationExportSlide[];
+  documentTitle?: string;
 };
 
 export type PresentationExportContentResolver = {
@@ -78,6 +79,7 @@ export type BuildPresentationExportModelInput = {
   source: PresentationPreviewSource;
   removedSlideIds?: Set<string>;
   contentResolver?: PresentationExportContentResolver;
+  documentTitle?: string;
 };
 
 const normalizeLineBreaks = (text: string) => text.replace(/\r\n?/g, '\n');
@@ -241,6 +243,7 @@ export const buildPresentationExportModel = ({
   source,
   removedSlideIds,
   contentResolver,
+  documentTitle,
 }: BuildPresentationExportModelInput): PresentationExportModel => {
   const removed = removedSlideIds ?? new Set<string>();
   const slides = source.map.slides
@@ -264,6 +267,7 @@ export const buildPresentationExportModel = ({
   return {
     presentationId,
     tone,
+    documentTitle,
     slides,
   };
 };

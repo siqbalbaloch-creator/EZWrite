@@ -1,0 +1,373 @@
+import { jsPDF } from 'jspdf';
+import type {
+  PresentationExportModel,
+  PresentationExportContentBlock,
+  PresentationExportSlide,
+} from './presentationExportModel';
+import { TABLE_SAMPLE_ROW_LIMIT } from './presentationPreviewState';
+import { DefaultEnterpriseTheme } from './presentationExportTheme';
+
+const PAGE_WIDTH = DefaultEnterpriseTheme.slideWidth;
+const PAGE_HEIGHT = DefaultEnterpriseTheme.slideHeight;
+const MARGIN_X = DefaultEnterpriseTheme.marginX;
+const MARGIN_Y = DefaultEnterpriseTheme.marginY;
+const BODY_WIDTH = PAGE_WIDTH - MARGIN_X * 2;
+const TITLE_FONT_SIZE = DefaultEnterpriseTheme.titleFontSize;
+const BODY_FONT_SIZE = DefaultEnterpriseTheme.bodyFontSize;
+const TABLE_ROW_HEIGHT = 0.36;
+const TABLE_FONT_SIZE = 10;
+const SAMPLE_NOTE_FONT_SIZE = 9;
+const HEADER_ROW_FILL = '#F1F5F9';
+const STRIPE_ROW_FILL = '#F8FAFC';
+const TABLE_BORDER_COLOR = '#E2E8F0';
+const TITLE_Y = MARGIN_Y + 0.3;
+const BODY_START_Y =
+  TITLE_Y + DefaultEnterpriseTheme.titleHeight + DefaultEnterpriseTheme.titleBodyPadding;
+const FOOTER_FONT_SIZE = 9;
+const FOOTER_LINE_GAP = 0.25;
+const CHART_AREA_PADDING = 0.18;
+const CHART_AXIS_HEIGHT = 0.25;
+const CHART_CAPTION_FONT_SIZE = 11;
+const CHART_AXIS_LABEL_FONT_SIZE = 9;
+const CHART_BAR_SPACING = 0.18;
+const CHART_PLACEHOLDER_FONT_SIZE = 11;
+const CHART_COLORS = ['334155', '475569', '94A3B8', 'CBD5F5'];
+const CHART_AXIS_COLOR = '#CBD5F5';
+
+const normalizeLineBreaks = (text: string) => text.replace(/\r\n?/g, '\n');
+const hasVisibleText = (text: string) => text.replace(/\s/g, '').length > 0;
+const LINE_LENGTH_CAP = 80;
+
+const wrapLine = (line: string) => {
+  const words = line.split(/\s+/).filter(Boolean);
+  const wrapped: string[] = [];
+  let current = '';
+  words.forEach((word) => {
+    if (current.length + word.length + 1 > LINE_LENGTH_CAP) {
+      wrapped.push(current.trim());
+      current = `${word} `;
+    } else {
+      current += `${word} `;
+    }
+  });
+  if (current.trim()) {
+    wrapped.push(current.trim());
+  }
+  return wrapped.join('\n');
+};
+
+const buildBulletParagraphs = (text: string) =>
+  text
+    .split(/\n{2,}/)
+    .map((paragraph) => paragraph.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .map((paragraph) => wrapLine(paragraph));
+
+const hexToRgb = (hex: string) => {
+  const sanitized = hex.replace('#', '');
+  const value = parseInt(sanitized, 16);
+  return {
+    r: (value >> 16) & 255,
+    g: (value >> 8) & 255,
+    b: value & 255,
+  };
+};
+
+const buildBodyText = (blocks: PresentationExportContentBlock[]) => {
+  const parts: string[] = [];
+  blocks.forEach((block) => {
+    switch (block.kind) {
+      case 'text':
+      case 'insight':
+        parts.push(normalizeLineBreaks(block.text));
+        break;
+      case 'derived_table': {
+        const summary = normalizeLineBreaks(block.summary);
+        if (hasVisibleText(summary)) {
+          parts.push(summary);
+        } else {
+          parts.push('Appendix data derived from source.');
+        }
+        break;
+      }
+      case 'table':
+      case 'chart':
+      default:
+        break;
+    }
+  });
+  return parts.filter((text) => hasVisibleText(text)).join('\n\n');
+};
+
+const formatTableCellValue = (value: string | number | boolean | null | undefined) => {
+  if (value === null || value === undefined) return '';
+  return String(value).trim();
+};
+
+const addSlideTitle = (doc: jsPDF, title: string) => {
+  if (!title.trim()) return;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(TITLE_FONT_SIZE);
+  doc.text(title, MARGIN_X, TITLE_Y, { maxWidth: BODY_WIDTH });
+};
+
+const addBodyText = (doc: jsPDF, content: string) => {
+  if (!content) return;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(BODY_FONT_SIZE);
+  const bullets = buildBulletParagraphs(content);
+  const textBlock =
+    bullets.length > 0 ? bullets.map((line) => `• ${line}`).join('\n') : content;
+  doc.text(textBlock, MARGIN_X, BODY_START_Y, {
+    maxWidth: BODY_WIDTH,
+    lineHeightFactor: 1.25,
+  });
+};
+
+type PdfFooterContext = {
+  docTitle: string;
+  timestamp: string;
+  totalSlides: number;
+};
+
+const addPdfFooter = (
+  doc: jsPDF,
+  context: PdfFooterContext,
+  slideNumber: number,
+) => {
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(FOOTER_FONT_SIZE);
+  const lineX = PAGE_WIDTH - MARGIN_X;
+  const line1Y = PAGE_HEIGHT - MARGIN_Y + 0.05;
+  const line2Y = line1Y + FOOTER_LINE_GAP;
+  doc.text(`Generated: ${context.timestamp}`, lineX, line1Y, {
+    align: 'right',
+    maxWidth: BODY_WIDTH,
+  });
+  doc.text(`${context.docTitle} • Slide ${slideNumber} of ${context.totalSlides}`, lineX, line2Y, {
+    align: 'right',
+    maxWidth: BODY_WIDTH,
+  });
+};
+
+const addTableSlide = (
+  doc: jsPDF,
+  tableBlock: { columns: string[]; rows: string[][] },
+  context: PdfFooterContext,
+  slideNumber: number,
+) => {
+  const columnCount = Math.max(tableBlock.columns.length, 1);
+  const tableStartY = BODY_START_Y;
+  const tableStartX = MARGIN_X;
+  const tableWidth = BODY_WIDTH;
+  const columnWidth = tableWidth / columnCount;
+
+  const normalizedColumns = tableBlock.columns.map((column, index) =>
+    column.trim().length ? column : `Column ${index + 1}`,
+  );
+  const rows = [
+    normalizedColumns,
+    ...tableBlock.rows.slice(0, TABLE_SAMPLE_ROW_LIMIT),
+  ];
+
+  const tableHeight = rows.length * TABLE_ROW_HEIGHT;
+  const tableBottom = tableStartY + tableHeight;
+  const borderRgb = hexToRgb(TABLE_BORDER_COLOR);
+  doc.setDrawColor(borderRgb.r, borderRgb.g, borderRgb.b);
+  doc.setLineWidth(0.45);
+  doc.line(tableStartX, tableStartY, tableStartX + tableWidth, tableStartY);
+  doc.line(tableStartX, tableBottom, tableStartX + tableWidth, tableBottom);
+  doc.line(tableStartX, tableStartY, tableStartX, tableBottom);
+  doc.line(tableStartX + tableWidth, tableStartY, tableStartX + tableWidth, tableBottom);
+
+  rows.forEach((row, rowIndex) => {
+    const y = tableStartY + rowIndex * TABLE_ROW_HEIGHT;
+    const fillColor =
+      rowIndex === 0
+        ? HEADER_ROW_FILL
+        : rowIndex % 2 === 0
+        ? STRIPE_ROW_FILL
+        : 'FFFFFF';
+    if (fillColor !== 'FFFFFF') {
+      const { r, g, b } = hexToRgb(fillColor);
+      doc.setFillColor(r, g, b);
+      doc.rect(tableStartX, y, tableWidth, TABLE_ROW_HEIGHT, 'F');
+    }
+    doc.line(tableStartX, y + TABLE_ROW_HEIGHT, tableStartX + tableWidth, y + TABLE_ROW_HEIGHT);
+    row.forEach((cell, columnIndex) => {
+      const x = tableStartX + columnIndex * columnWidth;
+      if (rowIndex === 0) {
+        doc.setFont('helvetica', 'bold');
+      } else {
+        doc.setFont('helvetica', 'normal');
+      }
+      doc.setFontSize(TABLE_FONT_SIZE);
+      doc.line(x, y, x, y + TABLE_ROW_HEIGHT);
+      if (columnIndex === columnCount - 1) {
+        doc.line(x + columnWidth, y, x + columnWidth, y + TABLE_ROW_HEIGHT);
+      }
+      doc.text(cell, x + 0.04, y + TABLE_ROW_HEIGHT / 2 + 0.04, {
+        maxWidth: columnWidth - 0.08,
+        align: 'left',
+      });
+    });
+  });
+
+  for (let index = 1; index < columnCount; index += 1) {
+    const x = tableStartX + index * columnWidth;
+    doc.line(x, tableStartY, x, tableBottom);
+  }
+
+  const noteY = tableStartY + rows.length * TABLE_ROW_HEIGHT + 0.25;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(SAMPLE_NOTE_FONT_SIZE);
+  doc.text('Sample rows shown — full dataset available in source.', MARGIN_X, noteY, {
+    maxWidth: BODY_WIDTH,
+  });
+  addPdfFooter(doc, context, slideNumber);
+};
+
+const findChartBlockForSlide = (slide: PresentationExportSlide) => {
+  const chartBlocks = slide.contentBlocks.filter((block) => block.kind === 'chart');
+  if (chartBlocks.length === 0) return null;
+  const matched = chartBlocks.find((block) =>
+    slide.slideId.endsWith(`_${block.sourceBlockId}`),
+  );
+  return matched ?? chartBlocks[0];
+};
+
+const addPdfChartSlide = (
+  doc: jsPDF,
+  slide: PresentationExportSlide,
+  context: PdfFooterContext,
+  slideNumber: number,
+) => {
+  addSlideTitle(doc, slide.title);
+  const chartBlock = findChartBlockForSlide(slide);
+  const chartAreaX = MARGIN_X;
+  const chartAreaY = BODY_START_Y;
+  const chartAreaWidth = BODY_WIDTH;
+  const chartAreaHeight = PAGE_HEIGHT - MARGIN_Y - chartAreaY - 0.8;
+  const axisRgb = hexToRgb(CHART_AXIS_COLOR);
+  doc.setDrawColor(axisRgb.r, axisRgb.g, axisRgb.b);
+  doc.setLineWidth(0.4);
+  doc.rect(chartAreaX, chartAreaY, chartAreaWidth, chartAreaHeight, 'S');
+  if (chartBlock && chartBlock.caption && chartBlock.caption.trim()) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(CHART_CAPTION_FONT_SIZE);
+    doc.text(chartBlock.caption, chartAreaX, chartAreaY - 0.1, {
+      maxWidth: chartAreaWidth,
+    });
+  }
+
+  const entries: Array<{ label: string; value: number }> = [];
+  if (chartBlock?.labels && chartBlock?.values) {
+    const limit = Math.min(chartBlock.labels.length, chartBlock.values.length);
+    for (let index = 0; index < limit; index += 1) {
+      const raw = chartBlock.values[index];
+      const numeric = Number(raw);
+      if (!Number.isFinite(numeric)) continue;
+      const label =
+        chartBlock.labels[index] && chartBlock.labels[index].trim().length
+          ? chartBlock.labels[index]
+          : `Series ${index + 1}`;
+      entries.push({ label, value: numeric });
+    }
+  }
+
+  if (!entries.length) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(CHART_PLACEHOLDER_FONT_SIZE);
+    doc.text('Chart preview not available', chartAreaX + chartAreaWidth / 2, chartAreaY + chartAreaHeight / 2, {
+      align: 'center',
+    });
+    addPdfFooter(doc, context, slideNumber);
+    return;
+  }
+
+  const axisBaselineY = chartAreaY + chartAreaHeight - CHART_AXIS_HEIGHT;
+  doc.line(chartAreaX, axisBaselineY, chartAreaX + chartAreaWidth, axisBaselineY);
+  doc.line(chartAreaX, chartAreaY, chartAreaX, axisBaselineY);
+  const values = entries.map((entry) => entry.value);
+  const maxValue = Math.max(...values, 0);
+  const minValue = Math.min(...values, 0);
+  const range = Math.max(maxValue - minValue, 1);
+  const plotHeight = Math.max(axisBaselineY - chartAreaY - CHART_AREA_PADDING, 0.4);
+  const availableWidth = chartAreaWidth - CHART_BAR_SPACING * (entries.length + 1);
+  const barWidth = Math.max(0.4, availableWidth / entries.length);
+  let barX = chartAreaX + CHART_BAR_SPACING;
+  entries.forEach((entry, index) => {
+    const normalized = (entry.value - minValue) / range;
+    const barHeight = normalized * plotHeight;
+    const barY = axisBaselineY - barHeight;
+    const color = hexToRgb(CHART_COLORS[index % CHART_COLORS.length]);
+    doc.setFillColor(color.r, color.g, color.b);
+    doc.rect(barX, barY, barWidth, Math.max(barHeight, 0.05), 'F');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(CHART_AXIS_LABEL_FONT_SIZE);
+    doc.text(entry.label, barX + barWidth / 2, axisBaselineY + 0.16, {
+      align: 'center',
+      maxWidth: barWidth + 0.2,
+    });
+    barX += barWidth + CHART_BAR_SPACING;
+  });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(CHART_AXIS_LABEL_FONT_SIZE);
+  doc.text(maxValue.toString(), chartAreaX - 0.05, chartAreaY + 0.2, {
+    align: 'right',
+  });
+  doc.text(minValue.toString(), chartAreaX - 0.05, axisBaselineY - 0.05, {
+    align: 'right',
+  });
+  addPdfFooter(doc, context, slideNumber);
+};
+
+const renderSlide = (
+  doc: jsPDF,
+  slide: PresentationExportModel['slides'][number],
+  context: PdfFooterContext,
+  slideNumber: number,
+) => {
+  if (slide.slideType === 'chart') {
+    addPdfChartSlide(doc, slide, context, slideNumber);
+    return;
+  }
+  addSlideTitle(doc, slide.title);
+  const tableBlock = slide.contentBlocks.find((block) => block.kind === 'table');
+  if (tableBlock && tableBlock.rows.length > 0) {
+    const rows = tableBlock.rows.map((row) => row.map((cell) => formatTableCellValue(cell)));
+    addTableSlide(doc, { columns: tableBlock.columns, rows }, context, slideNumber);
+    return;
+  }
+  const bodyText = buildBodyText(slide.contentBlocks);
+  addBodyText(doc, bodyText);
+  addPdfFooter(doc, context, slideNumber);
+};
+
+export const buildPresentationPdfBuffer = async (
+  exportModel: PresentationExportModel,
+): Promise<Uint8Array> => {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'in', format: [PAGE_WIDTH, PAGE_HEIGHT] });
+  doc.setProperties({ title: exportModel.presentationId, author: 'EZWrite' });
+  const docTitle =
+    exportModel.documentTitle && exportModel.documentTitle.trim().length
+      ? exportModel.documentTitle
+      : 'EZWrite Presentation';
+  const timestamp = formatFooterTimestamp(new Date());
+  const totalSlides = exportModel.slides.length;
+
+  exportModel.slides.forEach((slide, index) => {
+    if (index > 0) doc.addPage();
+    const context: PdfFooterContext = {
+      docTitle,
+      timestamp,
+      totalSlides,
+    };
+    renderSlide(doc, slide, context, index + 1);
+  });
+
+  const arrayBuffer = doc.output('arraybuffer');
+  return arrayBuffer instanceof ArrayBuffer
+    ? new Uint8Array(arrayBuffer)
+    : new Uint8Array(arrayBuffer.buffer);
+};

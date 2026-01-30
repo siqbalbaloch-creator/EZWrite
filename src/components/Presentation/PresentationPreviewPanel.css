@@ -60,10 +60,9 @@
 
 .presentation-preview-footer {
   border-top: 1px solid rgba(148, 163, 184, 0.3);
-  padding: 12px 18px 16px;
+  padding: 20px 18px 24px;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  justify-content: center;
   background: #ffffff;
 }
 
@@ -81,6 +80,7 @@
   cursor: pointer;
   transition: background 0.12s ease-out, border-color 0.12s ease-out,
     transform 0.12s ease-out;
+  min-width: 210px;
 }
 
 .presentation-export-button:hover:not(:disabled) {
@@ -109,6 +109,73 @@
   transition: opacity 0.12s ease-out;
 }
 
+.presentation-export-wrapper {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.presentation-export-button {
+  min-width: 210px;
+}
+
+.presentation-export-menu {
+  position: absolute;
+  right: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(50%);
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.18);
+  border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.25);
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  z-index: 10;
+  opacity: 0;
+  animation: presentation-export-menu-appear 140ms ease-out forwards;
+}
+
+.presentation-export-menu-item {
+  border: none;
+  background: transparent;
+  padding: 10px 16px;
+  text-align: left;
+  font-size: 13px;
+  color: #0f172a;
+  cursor: pointer;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.35);
+  transition: background 0.15s ease-out;
+}
+
+.presentation-export-menu-item:last-child {
+  border-bottom: none;
+}
+
+.presentation-export-menu-item:disabled {
+  cursor: not-allowed;
+  color: rgba(15, 23, 42, 0.3);
+}
+
+.presentation-export-menu-item:not(:disabled):hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+@keyframes presentation-export-menu-appear {
+  from {
+    opacity: 0;
+    transform: translate(50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(50%, 0);
+  }
+}
+
 .presentation-export-button.is-busy .presentation-export-label {
   opacity: 0.88;
 }
@@ -117,10 +184,25 @@
   margin: 0;
   font-size: 11px;
   color: #64748b;
+  text-align: center;
 }
 
 .presentation-export-status.is-error {
   color: #b91c1c;
+}
+
+.presentation-export-link {
+  border: none;
+  background: transparent;
+  color: #b91c1c;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+}
+
+.presentation-export-link:hover {
+  color: #7f1d1d;
 }
 
 .presentation-tone {

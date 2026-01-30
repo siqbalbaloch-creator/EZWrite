@@ -171,7 +171,11 @@ export const resolveChartSeries = (blockId: string): ResolvedChartSeries | null 
   if (!resolvedData || !chartSpec) return null;
 
   const categoryKey = normalizeChartKey(chartSpec.categoryKey);
-  const metricKey = normalizeChartKey(chartSpec.metricKey);
+  const metricKeys =
+    chartSpec.metricKeys && chartSpec.metricKeys.length > 0
+      ? chartSpec.metricKeys
+      : [chartSpec.metricKey].filter(Boolean);
+  const metricKey = normalizeChartKey(metricKeys[0] ?? '');
   if (!categoryKey || !metricKey) return null;
 
   const columns = (resolvedData.columns ?? []).map((column) =>

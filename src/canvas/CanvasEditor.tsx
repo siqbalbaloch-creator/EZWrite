@@ -25,6 +25,11 @@ import {
   type DerivedTableRequest,
 } from '../components/Spreadsheet/QuantumSelectionPalette';
 import { CanvasSectionRenderer } from './CanvasSectionRenderer';
+import {
+  CompoundBlockInsertModal,
+  type CompoundInsertPayload,
+  type CompoundSlotSelection,
+} from './CompoundBlockInsertModal';
 import { arrayMove } from '@dnd-kit/sortable';
 import { getCommandPaletteController } from '../commandPalette/controller';
 import { DEFAULT_DERIVED_TABLE_INTENT } from './blockTypes';
@@ -56,6 +61,7 @@ import type {
   CanvasSection,
   CanvasState,
   ChartBlock,
+  CompoundBlock,
   DerivedTableBlock,
   DerivedTableLogic,
   DerivedTableSchemaColumn,
@@ -66,10 +72,36 @@ import type {
   TextNormalizationReceipt,
 } from './blockTypes';
 import type { NormalizationResult } from '../utils/textStructureNormalizer';
-import type { Assertion } from '../truth/assertions';
-import { TextContext } from './textContext';
+import type {
+  Assertion,
+  AssertionType,
+  DirectionalPolarity,
+  DirectionalInterpretation,
+  ThresholdPolarity,
+  RankPolarity,
+} from '../truth/assertions';
+import {
+  TextContext,
+  AssertionSelectionPayload,
+  AssertionDraft,
+} from './textContext';
 import { TextActionHandler, TextPreviewPayload } from '../ai/previewTypes';
 import TextStructureNormalizationModal from '../components/Editor/TextStructureNormalizationModal';
+import { AssertionBindingPanel, type AssertionBindingPayload } from '../components/Assertions/AssertionBindingPanel';
+import {
+  collectAssertionSources,
+  type MetricOption,
+  type MeasureOption,
+  type SegmentOption,
+  type TimeRangeOption,
+} from '../truth/assertionSources';
+import { useAssertionStore } from '../stores/assertionStore';
+import { registerAssertionBinding } from '../Services/traceabilityRegistry';
+import { evaluateAssertions, previewDirectionalInterpretation } from '../Services/assertionEvaluationEngine';
+import {
+  getAssertionEvaluationResult,
+  setAssertionEvaluationResults,
+} from '../Services/assertionEvaluationRegistry';
 import {
   getCanvasGuidance,
   type GuidanceContext,
@@ -429,10 +461,14 @@ const parseRangeString = (range: string): RangeBounds | null => {
   if (!range) return null;
   const parts = range.split(':').map((segment) => segment.trim()).filter(Boolean);
   if (!parts.length) return null;
-  const start = parseCellId(parts[0]);
-  if (!start) return null;
-  const end = parseCellId(parts[1] ?? parts[0]);
-  if (!end) return null;
+  let start: { row: number; col: number };
+  let end: { row: number; col: number };
+  try {
+    start = parseCellId(parts[0]);
+    end = parseCellId(parts[1] ?? parts[0]);
+  } catch {
+    return null;
+  }
   const startRow = Math.min(start.row, end.row);
   const endRow = Math.max(start.row, end.row);
   const startCol = Math.min(start.col, end.col);
@@ -500,6 +536,112 @@ const collectRangeValuesFromSpreadsheetStore = (
     values.push(rowValues);
   }
   return values;
+};
+
+const resolveSelectedColumnIndices = (
+  table: TableData | null,
+  selectedColumnIds?: string[] | null,
+  selectedColumnNames?: string[] | null,
+) => {
+  if (!table?.columns?.length) return null;
+  const columns = table.columns;
+  const indexById = new Map(columns.map((column, idx) => [column.id, idx]));
+  const indices: number[] = [];
+  const seen = new Set<number>();
+
+  const pushIndex = (idx: number | null | undefined) => {
+    if (typeof idx !== 'number') return false;
+    if (seen.has(idx)) return true;
+    seen.add(idx);
+    indices.push(idx);
+    return true;
+  };
+
+  if (selectedColumnIds && selectedColumnIds.length > 0) {
+    for (const columnId of selectedColumnIds) {
+      const idx = indexById.get(columnId);
+      if (!pushIndex(idx)) return null;
+    }
+    return indices;
+  }
+
+  if (selectedColumnNames && selectedColumnNames.length > 0) {
+    for (const columnName of selectedColumnNames) {
+      const label = String(columnName ?? '').trim();
+      if (!label) return null;
+      const matches = columns
+        .map((column, idx) => ({ column, idx }))
+        .filter(
+          ({ column }) =>
+            String(column.id ?? '').trim() === label ||
+            String(column.name ?? '').trim() === label,
+        );
+      if (matches.length !== 1) return null;
+      if (!pushIndex(matches[0].idx)) return null;
+    }
+    return indices;
+  }
+
+  return null;
+};
+
+const collectColumnValues = (
+  table: TableData,
+  columnIndices: number[],
+  rowCount: number,
+): Array<Array<string | number | boolean | null>> => {
+  const values: Array<Array<string | number | boolean | null>> = [];
+  for (let row = 0; row < rowCount; row += 1) {
+    const rowEntry = table.rowData?.[row];
+    const rowValues: Array<string | number | boolean | null> = [];
+    columnIndices.forEach((colIdx) => {
+      const columnId = table.columns?.[colIdx]?.id;
+      let cellValue: string | number | boolean | null = null;
+      if (rowEntry && columnId) {
+        cellValue = rowEntry.values?.[columnId] ?? null;
+      }
+      if ((cellValue === null || cellValue === undefined) && table.cells) {
+        const key = getCellId(row, colIdx);
+        cellValue = table.cells[key]?.value ?? null;
+      }
+      rowValues.push(cellValue ?? null);
+    });
+    values.push(rowValues);
+  }
+  return values;
+};
+
+const collectColumnValuesFromSpreadsheetStore = (
+  store: SpreadsheetStore | null,
+  columnIndices: number[],
+  rowCount: number,
+): Array<Array<string | number | boolean | null>> => {
+  const values: Array<Array<string | number | boolean | null>> = [];
+  if (!store) return values;
+  const state = store.getState();
+  for (let row = 0; row < rowCount; row += 1) {
+    const rowValues: Array<string | number | boolean | null> = [];
+    columnIndices.forEach((colIdx) => {
+      const cellId = getCellId(row, colIdx);
+      const cell = state.getCell(cellId);
+      rowValues.push(cell?.value ?? null);
+    });
+    values.push(rowValues);
+  }
+  return values;
+};
+
+const deriveColumnNamesFromIndices = (
+  table: TableData | null,
+  columnIndices: number[],
+) => {
+  if (!table) return columnIndices.map((idx) => `Column ${idx + 1}`);
+  return columnIndices.map((colIdx) => {
+    const column = table.columns?.[colIdx];
+    if (column?.name) return column.name;
+    if (column?.id) return column.id;
+    return `Column ${colIdx + 1}`;
+  });
 };
 
 const buildRangeColumnPlaceholders = (bounds: RangeBounds) => {
@@ -670,24 +812,22 @@ const resolveChartability = (
   if (numericColumns.length === 0) {
     return { isChartable: false, chartReason: 'No numeric metric found.' };
   }
-  if (numericColumns.length > 1) {
-    return { isChartable: false, chartReason: 'Multiple numeric metrics found.' };
-  }
   if (categoricalColumns.length === 0) {
     return { isChartable: false, chartReason: 'No categorical dimension found.' };
   }
-  if (categoricalColumns.length > 1) {
-    return {
-      isChartable: false,
-      chartReason: 'Multiple categorical dimensions found.',
-    };
+  const metricKeys = Array.from(
+    new Set(numericColumns.map((stat) => stat.label).filter(Boolean)),
+  );
+  if (metricKeys.length === 0) {
+    return { isChartable: false, chartReason: 'No numeric metric found.' };
   }
 
   return {
     isChartable: true,
     chartSpec: {
       categoryKey: categoricalColumns[0].label,
-      metricKey: numericColumns[0].label,
+      metricKey: metricKeys[0],
+      metricKeys,
     },
   };
 };
@@ -699,6 +839,7 @@ const createDerivedTableBlock = (options: {
   range: string;
   columnNames: string[];
   values: Array<Array<string | number | boolean | null>>;
+  title?: string;
   intent?: string;
   originalIntent?: string;
   generatedAt?: string;
@@ -734,6 +875,7 @@ const createDerivedTableBlock = (options: {
   return {
     id: options.blockId,
     type: 'derived_table',
+    title: options.title ?? '',
     sourceTableId: options.tableId,
     sourceBlockId: options.sourceBlockId ?? 'unknown',
     sourceRange: options.range,
@@ -777,8 +919,67 @@ type CanvasHistoryState = {
   future: CanvasState[];
 };
 
+type BlockGroup = {
+  keyId: string;
+  blockIds: string[];
+};
+
+const buildBlockGroups = (blocks: BaseBlock[]): BlockGroup[] => {
+  const compoundChildren = new Map<string, string[]>();
+  const childIdSet = new Set<string>();
+  blocks.forEach((block) => {
+    if (block.type !== 'compound') return;
+    const compound = block as CompoundBlock;
+    const ids = compound.childBlockIds ?? [];
+    compoundChildren.set(compound.id, ids);
+    ids.forEach((id) => childIdSet.add(id));
+  });
+
+  const groups: BlockGroup[] = [];
+  blocks.forEach((block) => {
+    if (childIdSet.has(block.id)) return;
+    if (block.type === 'compound') {
+      const ids = (compoundChildren.get(block.id) ?? []).filter((id) =>
+        blocks.some((entry) => entry.id === id),
+      );
+      groups.push({ keyId: block.id, blockIds: [block.id, ...ids] });
+      return;
+    }
+    groups.push({ keyId: block.id, blockIds: [block.id] });
+  });
+
+  return groups;
+};
+
+const reorderBlocksByGroups = (
+  blocks: BaseBlock[],
+  from: number,
+  to: number,
+) => {
+  const groups = buildBlockGroups(blocks);
+  if (from < 0 || to < 0 || from >= groups.length || to >= groups.length) {
+    return blocks;
+  }
+  const nextGroups = arrayMove(groups, from, to);
+  const blockById = new Map(blocks.map((block) => [block.id, block]));
+  const nextBlocks: BaseBlock[] = [];
+  nextGroups.forEach((group) => {
+    group.blockIds.forEach((id) => {
+      const block = blockById.get(id);
+      if (block) nextBlocks.push(block);
+    });
+  });
+  blocks.forEach((block) => {
+    if (!nextBlocks.some((entry) => entry.id === block.id)) {
+      nextBlocks.push(block);
+    }
+  });
+  return nextBlocks;
+};
+
 type CanvasAction =
   | { type: 'ADD_SECTION'; section: CanvasSection }
+  | { type: 'INSERT_SECTION'; section: CanvasSection; index: number }
   | { type: 'UPDATE_SECTION_TITLE'; sectionId: string; title: string }
   | { type: 'ADD_BLOCK'; sectionId: string; block: BaseBlock }
   | { type: 'INSERT_BLOCK'; sectionId: string; block: BaseBlock; index: number }
@@ -786,7 +987,7 @@ type CanvasAction =
   | { type: 'MOVE_BLOCK'; sectionId: string; from: number; to: number }
   | { type: 'UPDATE_BLOCK'; sectionId: string; blockId: string; block: BaseBlock }
   | { type: 'MARK_DERIVED_TABLES_STALE_BY_ID'; blocks: { sectionId: string; blockId: string }[] }
-  | { type: 'ADD_BLOCK_ASSERTION'; sectionId: string; blockId: string; assertion: Assertion }
+  | { type: 'ADD_BLOCK_ASSERTION'; sectionId: string; blockId: string; assertionId: string }
   | { type: 'SET_SECTIONS'; sections: CanvasSection[] }
   | { type: 'UNDO' }
   | { type: 'REDO' };
@@ -806,6 +1007,22 @@ const pushPresent = (
   future: [],
 });
 
+const normalizeSectionOrders = (sections: CanvasSection[]) =>
+  sections.map((section, index) => ({ ...section, order: index }));
+
+const insertSectionAt = (
+  sections: CanvasSection[],
+  section: CanvasSection,
+  index: number,
+) => {
+  const nextIndex = Math.min(Math.max(index, 0), sections.length);
+  return [
+    ...sections.slice(0, nextIndex),
+    section,
+    ...sections.slice(nextIndex),
+  ];
+};
+
 const canvasReducer = (
   state: CanvasHistoryState,
   action: CanvasAction,
@@ -813,7 +1030,16 @@ const canvasReducer = (
   switch (action.type) {
     case 'ADD_SECTION':
       return pushPresent(state, {
-        sections: [...state.present.sections, action.section],
+        sections: normalizeSectionOrders([
+          ...state.present.sections,
+          action.section,
+        ]),
+      });
+    case 'INSERT_SECTION':
+      return pushPresent(state, {
+        sections: normalizeSectionOrders(
+          insertSectionAt(state.present.sections, action.section, action.index),
+        ),
       });
     case 'UPDATE_SECTION_TITLE':
       return pushPresent(state, {
@@ -854,12 +1080,29 @@ const canvasReducer = (
       return pushPresent(state, {
         sections: state.present.sections.map((section) =>
           section.id === action.sectionId
-            ? {
-                ...section,
-                blocks: section.blocks.filter(
-                  (block) => block.id !== action.blockId,
-                ),
-              }
+            ? (() => {
+                const target = section.blocks.find((block) => block.id === action.blockId);
+                if (!target) return section;
+                const removalIds = new Set<string>([action.blockId]);
+                if (target.type === 'compound') {
+                  (target as CompoundBlock).childBlockIds.forEach((id) => removalIds.add(id));
+                }
+                const nextBlocks = section.blocks
+                  .filter((block) => !removalIds.has(block.id))
+                  .map((block) => {
+                    if (block.type !== 'compound') return block;
+                    const compound = block as CompoundBlock;
+                    if (!compound.childBlockIds.includes(action.blockId)) return block;
+                    return {
+                      ...compound,
+                      childBlockIds: compound.childBlockIds.filter((id) => id !== action.blockId),
+                    };
+                  });
+                return {
+                  ...section,
+                  blocks: nextBlocks,
+                };
+              })()
             : section,
         ),
       });
@@ -889,7 +1132,7 @@ const canvasReducer = (
               const textBlock = block as TextBlock;
               return {
                 ...textBlock,
-                assertions: [...(textBlock.assertions ?? []), action.assertion],
+                assertionIds: [...(textBlock.assertionIds ?? []), action.assertionId],
               };
             }),
           };
@@ -922,17 +1165,9 @@ const canvasReducer = (
       return pushPresent(state, {
         sections: state.present.sections.map((section) => {
           if (section.id !== action.sectionId) return section;
-          if (
-            action.from < 0 ||
-            action.to < 0 ||
-            action.from >= section.blocks.length ||
-            action.to >= section.blocks.length
-          ) {
-            return section;
-          }
           return {
             ...section,
-            blocks: arrayMove(section.blocks, action.from, action.to),
+            blocks: reorderBlocksByGroups(section.blocks, action.from, action.to),
           };
         }),
       });
@@ -995,6 +1230,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   );
   const canvasState = history.present;
   const [normalizationRequest, setNormalizationRequest] = useState<NormalizationRequest | null>(null);
+  const [compoundInsertRequest, setCompoundInsertRequest] = useState<{
+    sectionId: string;
+    insertIndex?: number;
+  } | null>(null);
   const emptyDataDropState = isDataDropMode && canvasState.sections.length === 0;
   const templateAppliedRef = useRef<{ docId: string | null; templateId: TemplateId | null }>({
     docId: null,
@@ -1018,8 +1257,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           if (!hasDataStore) return null;
           const tableData = createTableData(
             `Template_${templateId}_${blockId}`,
-            6,
-            5,
+            13,
+            8,
           );
           return {
             id: blockId,
@@ -1136,7 +1375,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       dispatch({ type: 'SET_SECTIONS', sections: [] });
     }
   }, [canvasState.sections.length, dispatch, isDataDropMode]);
-  const [activeAddMenuSectionId, setActiveAddMenuSectionId] = useState<string | null>(null);
+  const [activeAddMenuLocation, setActiveAddMenuLocation] = useState<{
+    sectionId: string;
+    index: number;
+  } | null>(null);
   const selectedCells = useSpreadsheetStore((s) => s.selectedCells);
   const activeCell = useSpreadsheetStore((s) => s.activeCell);
   const headerRowEnabled = useSpreadsheetStore((s) => s.headerRowEnabled);
@@ -1146,6 +1388,9 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const clearSpreadsheetSelection = useSpreadsheetStore((s) => s.clearSelection);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [textContext, setTextContext] = useState<TextContext | null>(null);
+  const [assertionDraft, setAssertionDraft] = useState<AssertionDraft | null>(null);
+  const [activeAssertionId, setActiveAssertionId] = useState<string | null>(null);
+  const [isAssertionEditing, setIsAssertionEditing] = useState(false);
   const [activeContextOwner, setActiveContextOwner] = useState<'text' | 'spreadsheet' | null>(null);
   const [previewPayload, setPreviewPayload] = useState<TextPreviewPayload | null>(null);
   const [aggregateHandler, setAggregateHandler] = useState<
@@ -1182,7 +1427,46 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     activeTableId ? s.getTable(activeTableId) : null,
   );
   const getTable = useDataStoreStore((s) => s.getTable);
+  const dataStoreUpdatedAt = useDataStoreStore(
+    (s) => s.dataStore?.updatedAt?.getTime() ?? 0,
+  );
   const tableLookup = useCallback((tableId: string) => getTable(tableId), [getTable]);
+  const pendingAssertionNodeId = assertionDraft?.anchorNodeId ?? null;
+  const assertionSources = useMemo(
+    () => collectAssertionSources(canvasState.sections, getTable),
+    [canvasState.sections, getTable],
+  );
+  const derivedTablesById = useMemo(() => {
+    const map = new Map<string, DerivedTableBlock>();
+    canvasState.sections.forEach((section) => {
+      section.blocks.forEach((block) => {
+        if (block.type !== 'derived_table') return;
+        map.set(block.id, block as DerivedTableBlock);
+      });
+    });
+    return map;
+  }, [canvasState.sections]);
+  const assertions = useAssertionStore((state) => state.assertions);
+  const addAssertion = useAssertionStore((state) => state.addAssertion);
+  const updateAssertion = useAssertionStore((state) => state.updateAssertion);
+  const setEvaluationResults = useAssertionStore((state) => state.setEvaluationResults);
+  const recomputeContradictions = useAssertionStore((state) => state.recomputeContradictions);
+  const activeAssertion = useMemo(
+    () =>
+      activeAssertionId
+        ? assertions.find((item) => item.id === activeAssertionId) ?? null
+        : null,
+    [activeAssertionId, assertions],
+  );
+  const activeAssertionEvaluation = activeAssertion
+    ? getAssertionEvaluationResult(activeAssertion.id)
+    : null;
+
+  useEffect(() => {
+    if (activeAssertion?.status === 'CONTRADICTED') {
+      setIsAssertionEditing(true);
+    }
+  }, [activeAssertion?.status]);
 
   const handleBrowseDataDrop = useCallback(() => {
     dataDropInputRef.current?.click();
@@ -1507,7 +1791,12 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     setTextContext(null);
     handleCancelPreview();
     setActiveSourceMeta(null);
-  }, [clearActiveSpreadsheetSelection, handleCancelPreview, setActiveSourceMeta]);
+    setActiveAddMenuLocation(null);
+  }, [
+    clearActiveSpreadsheetSelection,
+    handleCancelPreview,
+    setActiveSourceMeta,
+  ]);
 
   const handleApplyPreview = useCallback(() => {
     if (pendingAggregate && aggregateHandler) {
@@ -1696,7 +1985,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     };
   }, [handleSuggestionClick, onRegisterPreviewHandler]);
 
-  const handleAddSection = () => {
+  const handleAddSection = (insertIndex?: number) => {
+    setActiveAddMenuLocation(null);
     const maxOrder = canvasState.sections.reduce(
       (acc, section) => Math.max(acc, section.order),
       0,
@@ -1711,12 +2001,37 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       blocks: [],
     };
 
+    if (typeof insertIndex === 'number') {
+      dispatch({ type: 'INSERT_SECTION', section: nextSection, index: insertIndex });
+      return;
+    }
+
     dispatch({ type: 'ADD_SECTION', section: nextSection });
   };
 
   const handleTitleChange = (sectionId: string, title: string) => {
     dispatch({ type: 'UPDATE_SECTION_TITLE', sectionId, title });
   };
+
+  const handleBlockTitleChange = useCallback(
+    (sectionId: string, blockId: string, title: string) => {
+      const section = canvasState.sections.find((sec) => sec.id === sectionId);
+      if (!section) return;
+      const block = section.blocks.find((item) => item.id === blockId);
+      if (!block) return;
+      if ((block as BaseBlock).title === title) return;
+      dispatch({
+        type: 'UPDATE_BLOCK',
+        sectionId,
+        blockId,
+        block: {
+          ...block,
+          title,
+        },
+      });
+    },
+    [canvasState.sections, dispatch],
+  );
 
   const handleTextBlockContentChange = useCallback(
     (blockId: string, content: string) => {
@@ -1792,34 +2107,469 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     [canvasState.sections, dispatch, findCanvasSectionForBlock],
   );
 
+const showAssertionError = useCallback((message: string, payload?: AssertionSelectionPayload) => {
+  if (typeof window !== 'undefined' && window.alert) {
+    window.alert(message);
+  }
+  console.error('Assertion capture failed:', message, payload);
+}, []);
+
+const toFiniteNumber = (value: unknown) =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+const toOptionalString = (value: unknown) =>
+  typeof value === 'string' ? value : '';
+
+const resolveAssertionPayload = (
+  blockId: string,
+  payload: AssertionSelectionPayload,
+  context: TextContext | null,
+): AssertionSelectionPayload | null => {
+  if (payload && typeof payload === 'object') {
+    const record = payload as Partial<AssertionSelectionPayload> & Record<string, unknown>;
+    const fromOffset = toFiniteNumber(
+      record.fromOffset ?? record.from ?? record.selectionStart,
+    );
+    const toOffset = toFiniteNumber(
+      record.toOffset ?? record.to ?? record.selectionEnd,
+    );
+    const selectedText = toOptionalString(
+      record.selectedText ?? record.text ?? record.selectionText ?? '',
+    );
+    const anchorNodeId = toOptionalString(
+      record.anchorNodeId ?? record.nodeId ?? '',
+    );
+    if (fromOffset !== null && toOffset !== null && selectedText.trim()) {
+      return {
+        textBlockId: blockId,
+        fromOffset,
+        toOffset,
+        selectedText,
+        anchorNodeId: anchorNodeId || null,
+      };
+    }
+  }
+  if (
+    context &&
+    context.blockId === blockId &&
+    context.hasSelection &&
+    context.selectionLength > 0 &&
+    context.selectedText?.trim()
+  ) {
+    return {
+      textBlockId: blockId,
+      fromOffset: context.selectionStart,
+      toOffset: context.selectionEnd,
+      selectedText: context.selectedText,
+      anchorNodeId: null,
+    };
+  }
+  return null;
+};
+
   const handleMarkTextAssertion = useCallback(
-    (blockId: string, payload: { nodeId: string }) => {
-      const { nodeId } = payload;
-      if (!nodeId?.trim()) {
+    (blockId: string, payload: AssertionSelectionPayload) => {
+      setActiveAssertionId(null);
+      setIsAssertionEditing(false);
+      const resolvedPayload = resolveAssertionPayload(blockId, payload, textContext);
+      console.info('handleMarkTextAssertion payload', { blockId, payload, resolvedPayload });
+      if (!resolvedPayload) {
+        showAssertionError('Unable to capture the selected sentence. Please try again.', payload);
         return;
       }
-      const location = findCanvasSectionForBlock(blockId);
-      if (!location) return;
-      const assertion: Assertion = {
-        id: `assertion-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      const length = Math.max(resolvedPayload.toOffset - resolvedPayload.fromOffset, 0);
+      if (!blockId || length <= 0) {
+        console.warn('Assertion capture rejected in CanvasEditor', {
+          blockId,
+          length,
+          selectedText: resolvedPayload.selectedText,
+        });
+        showAssertionError('Unable to capture the selected sentence. Please try again.', payload);
+        return;
+      }
+      console.info('Assertion draft created:', {
         blockId,
-        anchor: {
-          kind: 'paragraph',
-          nodeId,
-        },
-        grammarType: 'METRIC_VALUE',
-        status: 'UNBOUND',
-        createdAt: Date.now(),
-      };
-      dispatch({
-        type: 'ADD_BLOCK_ASSERTION',
-        sectionId: location.sectionId,
-        blockId,
-        assertion,
+        fromOffset: resolvedPayload.fromOffset,
+        toOffset: resolvedPayload.toOffset,
+        selectedText: resolvedPayload.selectedText,
+      });
+      console.info('selectedText stored in draft:', resolvedPayload.selectedText);
+      setAssertionDraft({
+        textBlockId: blockId,
+        fromOffset: resolvedPayload.fromOffset,
+        toOffset: resolvedPayload.toOffset,
+        selectedText: resolvedPayload.selectedText,
+        anchorNodeId: resolvedPayload.anchorNodeId ?? null,
+        status: 'draft',
       });
     },
-    [dispatch, findCanvasSectionForBlock],
+    [showAssertionError, textContext],
   );
+
+  const handleAssertionPanelCancel = useCallback(() => {
+    setAssertionDraft(null);
+    setActiveAssertionId(null);
+    setIsAssertionEditing(false);
+  }, []);
+
+  const previewDirectionalAssertion = useCallback(
+    (payload: {
+      type: AssertionType;
+      measure: MeasureOption;
+      timeRange?: TimeRangeOption | null;
+      segment?: SegmentOption | null;
+      polarity?: DirectionalPolarity | ThresholdPolarity | RankPolarity;
+      interpretation?: DirectionalInterpretation;
+      statement: string;
+    }) => {
+      if (!payload.measure || payload.type !== 'directional') return null;
+      const polarity = payload.polarity as DirectionalPolarity | undefined;
+      if (!polarity || !payload.interpretation) return null;
+      return previewDirectionalInterpretation({
+        statement: payload.statement,
+        polarity,
+        interpretation: payload.interpretation.id,
+        measure: payload.measure,
+        timeRange: payload.timeRange ?? null,
+        segment: payload.segment ?? null,
+        getTable,
+        getDerivedTable: (blockId: string) => derivedTablesById.get(blockId) ?? null,
+      });
+    },
+    [derivedTablesById, getTable],
+  );
+
+  const previewAssertionEvaluation = useCallback(
+    (payload: {
+      type: AssertionType;
+      metric?: MetricOption | null;
+      measure?: MeasureOption | null;
+      timeRange?: TimeRangeOption | null;
+      segment?: SegmentOption | null;
+      polarity?: DirectionalPolarity | ThresholdPolarity | RankPolarity;
+      thresholdValue?: number;
+      rankValue?: number;
+      interpretation?: DirectionalInterpretation;
+      projection?: Assertion['projection'];
+      statement: string;
+      logicBlocks?: Assertion['logicBlocks'];
+    }) => {
+      if (!payload.type || !payload.statement?.trim()) return null;
+      const metricSource = payload.type === 'directional' ? payload.measure : payload.metric;
+      if (!metricSource) return null;
+      const tableIds = new Set<string>(metricSource.sourceTableIds ?? []);
+      payload.timeRange?.sourceTableIds?.forEach((id) => tableIds.add(id));
+      payload.segment?.sourceTableIds?.forEach((id) => tableIds.add(id));
+      const draftAssertion: Assertion = {
+        id: `assertion-preview-${Date.now()}`,
+        type: payload.type,
+        textBlockId: assertionDraft?.textBlockId ?? activeAssertion?.textBlockId ?? 'unknown',
+        statement: payload.statement,
+        anchor: {
+          kind: 'paragraph',
+          nodeId: activeAssertion?.anchor.nodeId ?? assertionDraft?.anchorNodeId ?? undefined,
+        },
+        selectionStart: activeAssertion?.selectionStart ?? assertionDraft?.fromOffset ?? 0,
+        selectionEnd: activeAssertion?.selectionEnd ?? assertionDraft?.toOffset ?? 0,
+        metricId: metricSource.id,
+        metricLabel: metricSource.label,
+        scope: {
+          timeRangeId: payload.timeRange?.id,
+          timeRangeLabel: payload.timeRange?.label,
+          segmentId: payload.segment?.id,
+          segmentLabel: payload.segment?.label,
+        },
+        sourceTableIds: Array.from(tableIds).filter(Boolean),
+        logicBlocks: payload.logicBlocks ?? [],
+        status: 'BOUND',
+        polarity: payload.polarity,
+        thresholdValue: payload.thresholdValue,
+        rankValue: payload.rankValue,
+        interpretation: payload.interpretation,
+        projection: payload.projection,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      const results = evaluateAssertions({
+        assertions: [draftAssertion],
+        metrics: assertionSources.metrics,
+        measures: assertionSources.measures,
+        timeRanges: assertionSources.timeRanges,
+        segments: assertionSources.segments,
+        getTable,
+        getDerivedTable: (blockId: string) => derivedTablesById.get(blockId) ?? null,
+      });
+      return results[0] ?? null;
+    },
+    [
+      activeAssertion?.anchor.nodeId,
+      activeAssertion?.selectionEnd,
+      activeAssertion?.selectionStart,
+      activeAssertion?.textBlockId,
+      assertionDraft?.anchorNodeId,
+      assertionDraft?.fromOffset,
+      assertionDraft?.textBlockId,
+      assertionDraft?.toOffset,
+      assertionSources.metrics,
+      assertionSources.measures,
+      assertionSources.segments,
+      assertionSources.timeRanges,
+      derivedTablesById,
+      getTable,
+    ],
+  );
+
+  const buildAssertionBindingMetadata = useCallback((assertion: Assertion) => {
+    const category =
+      assertion.type === 'directional'
+        ? 'direction'
+        : assertion.type === 'rank'
+          ? 'rank'
+          : 'threshold';
+    const scopeId = assertion.scope.segmentId ?? 'all-segments';
+    const scopeLabel = assertion.scope.segmentLabel ?? 'All segments';
+    const timeId = assertion.scope.timeRangeId ?? 'latest-period';
+    const timeLabel = assertion.scope.timeRangeLabel ?? 'Latest period';
+    const predicate = (assertion.logicBlocks ?? [])
+      .map((block) => `${block.label}: ${block.value}`)
+      .join(' | ');
+    return {
+      assertionId: assertion.id,
+      blockId: assertion.textBlockId,
+      blockType: 'text' as const,
+      statement: assertion.statement,
+      category,
+      metricId: assertion.metricId,
+      metricName: assertion.metricLabel,
+      entityScopeId: scopeId,
+      entityScopeLabel: scopeLabel,
+      aggregationId: timeId,
+      aggregationLabel: timeLabel,
+      timeGranularityId: timeId,
+      timeGranularityLabel: timeLabel,
+      selectionStart: assertion.selectionStart,
+      selectionEnd: assertion.selectionEnd,
+      sourceBlockIds: [assertion.textBlockId],
+      predicate: predicate || undefined,
+      thresholdDetail:
+        assertion.type === 'threshold' && Number.isFinite(assertion.thresholdValue)
+          ? `${assertion.polarity ?? ''} ${assertion.thresholdValue}`
+          : undefined,
+      ruleDetail:
+        assertion.type === 'rank' && Number.isFinite(assertion.rankValue)
+          ? `${assertion.polarity ?? ''} ${assertion.rankValue}`
+          : undefined,
+    };
+  }, []);
+
+  const handleAssertionInspect = useCallback(
+    (blockId: string, assertionId: string, mode?: 'view' | 'edit') => {
+      if (!blockId || !assertionId) return;
+      setAssertionDraft(null);
+      setActiveAssertionId(assertionId);
+      const target = assertions.find((item) => item.id === assertionId);
+      const shouldEdit = mode === 'edit' || target?.status === 'CONTRADICTED';
+      setIsAssertionEditing(Boolean(shouldEdit));
+    },
+    [assertions],
+  );
+
+  const handleAssertionPanelConfirm = useCallback(
+    (payload: AssertionBindingPayload) => {
+      const activeEditing = Boolean(activeAssertion && isAssertionEditing);
+      if (!assertionDraft && !activeEditing) {
+        showAssertionError('Assertion context was lost. Please reselect and try again.');
+        return;
+      }
+      const textBlockId = activeEditing
+        ? activeAssertion?.textBlockId ?? ''
+        : assertionDraft?.textBlockId ?? '';
+      const anchorNodeId = activeEditing
+        ? activeAssertion?.anchor.nodeId ?? null
+        : assertionDraft?.anchorNodeId ?? null;
+      const fromOffset = activeEditing
+        ? activeAssertion?.selectionStart ?? 0
+        : assertionDraft?.fromOffset ?? 0;
+      const toOffset = activeEditing
+        ? activeAssertion?.selectionEnd ?? 0
+        : assertionDraft?.toOffset ?? 0;
+        const metricSource = payload.type === 'directional' ? payload.measure : payload.metric;
+        if (!metricSource) return;
+        const metricId = metricSource.id;
+        const metricLabel = metricSource.label;
+        const tableIds = new Set<string>(metricSource.sourceTableIds);
+        payload.timeRange?.sourceTableIds?.forEach((id) => tableIds.add(id));
+        payload.segment?.sourceTableIds?.forEach((id) => tableIds.add(id));
+        if (activeEditing && activeAssertion) {
+          updateAssertion(activeAssertion.id, {
+            type: payload.type,
+            metricId,
+            metricLabel,
+            scope: {
+              timeRangeId: payload.timeRange?.id,
+              timeRangeLabel: payload.timeRange?.label,
+              segmentId: payload.segment?.id,
+              segmentLabel: payload.segment?.label,
+            },
+            sourceTableIds: Array.from(tableIds).filter(Boolean),
+            logicBlocks: payload.logicBlocks,
+            status: 'BOUND',
+            polarity: payload.polarity,
+            thresholdValue: payload.thresholdValue,
+            rankValue: payload.rankValue,
+            interpretation: payload.interpretation,
+            projection: payload.projection,
+            statement: activeAssertion.statement,
+          });
+          registerAssertionBinding(
+            buildAssertionBindingMetadata({
+              ...activeAssertion,
+              type: payload.type,
+              metricId,
+              metricLabel,
+              scope: {
+                timeRangeId: payload.timeRange?.id,
+                timeRangeLabel: payload.timeRange?.label,
+                segmentId: payload.segment?.id,
+                segmentLabel: payload.segment?.label,
+              },
+              sourceTableIds: Array.from(tableIds).filter(Boolean),
+              logicBlocks: payload.logicBlocks,
+              status: 'BOUND',
+              polarity: payload.polarity,
+              thresholdValue: payload.thresholdValue,
+              rankValue: payload.rankValue,
+              interpretation: payload.interpretation,
+              projection: payload.projection,
+              statement: activeAssertion.statement,
+              updatedAt: Date.now(),
+            }),
+          );
+        setIsAssertionEditing(false);
+        return;
+      }
+
+      if (!assertionDraft) {
+        showAssertionError('Assertion context was lost. Please reselect and try again.');
+        return;
+      }
+
+      const assertionId = `assertion-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}`;
+        const assertion: Assertion = {
+          id: assertionId,
+          type: payload.type,
+          textBlockId: textBlockId,
+          statement: assertionDraft.selectedText,
+        anchor: {
+          kind: 'paragraph',
+          nodeId: anchorNodeId ?? undefined,
+        },
+        selectionStart: fromOffset,
+          selectionEnd: toOffset,
+          metricId,
+          metricLabel,
+          scope: {
+            timeRangeId: payload.timeRange?.id,
+            timeRangeLabel: payload.timeRange?.label,
+            segmentId: payload.segment?.id,
+            segmentLabel: payload.segment?.label,
+          },
+          sourceTableIds: Array.from(tableIds).filter(Boolean),
+          logicBlocks: payload.logicBlocks,
+          status: 'BOUND',
+          polarity: payload.polarity,
+          thresholdValue: payload.thresholdValue,
+          rankValue: payload.rankValue,
+          interpretation: payload.interpretation,
+          projection: payload.projection,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+      addAssertion(assertion);
+      const location = findCanvasSectionForBlock(textBlockId);
+      if (location) {
+        const section = canvasState.sections.find((item) => item.id === location.sectionId);
+        const textBlock = section?.blocks.find((block) => block.id === textBlockId);
+        if (textBlock?.type === 'text') {
+          const existingIds = (textBlock as TextBlock).assertionIds ?? [];
+          if (!existingIds.includes(assertionId)) {
+            dispatch({
+              type: 'ADD_BLOCK_ASSERTION',
+              sectionId: location.sectionId,
+              blockId: textBlockId,
+              assertionId,
+            });
+          }
+        }
+      }
+      registerAssertionBinding(buildAssertionBindingMetadata(assertion));
+      setAssertionDraft(null);
+      setActiveAssertionId(assertionId);
+    },
+    [
+      activeAssertion,
+      assertionDraft,
+      buildAssertionBindingMetadata,
+      canvasState.sections,
+      dispatch,
+      findCanvasSectionForBlock,
+      isAssertionEditing,
+      addAssertion,
+      showAssertionError,
+      updateAssertion,
+    ],
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleOpen = (event: Event) => {
+      const detail = (event as CustomEvent<{ assertionId?: string; mode?: 'view' | 'edit' }>).detail;
+      if (!detail?.assertionId) return;
+      setAssertionDraft(null);
+      setActiveAssertionId(detail.assertionId);
+      const target = assertions.find((item) => item.id === detail.assertionId);
+      const shouldEdit = detail.mode === 'edit' || target?.status === 'CONTRADICTED';
+      setIsAssertionEditing(Boolean(shouldEdit));
+    };
+    window.addEventListener('assertion-open', handleOpen as EventListener);
+    return () => {
+      window.removeEventListener('assertion-open', handleOpen as EventListener);
+    };
+  }, [assertions]);
+
+  useEffect(() => {
+    if (!assertions.length) {
+      setAssertionEvaluationResults([]);
+      setEvaluationResults([]);
+      recomputeContradictions();
+      return;
+    }
+    const results = evaluateAssertions({
+      assertions,
+      metrics: assertionSources.metrics,
+      measures: assertionSources.measures,
+      timeRanges: assertionSources.timeRanges,
+      segments: assertionSources.segments,
+      getTable,
+      getDerivedTable: (blockId: string) => derivedTablesById.get(blockId) ?? null,
+    });
+    setAssertionEvaluationResults(results);
+    setEvaluationResults(results);
+    recomputeContradictions();
+    }, [
+      assertions,
+      assertionSources.metrics,
+      assertionSources.measures,
+      assertionSources.segments,
+      assertionSources.timeRanges,
+      dataStoreUpdatedAt,
+      derivedTablesById,
+    getTable,
+    setEvaluationResults,
+    recomputeContradictions,
+  ]);
 
   useEffect(() => {
     const subscriptions = derivedSourceSubscriptionsRef.current;
@@ -1906,85 +2656,125 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   useEffect(() => {
     return () => {
-      derivedSourceSubscriptionsRef.current.forEach((unsubscribe) => unsubscribe());
+      derivedSourceSubscriptionsRef.current.forEach((record) => {
+        record.spreadsheet?.();
+        record.table?.();
+      });
       derivedSourceSubscriptionsRef.current.clear();
     };
   }, []);
 
-  const handleAddBlockRequest = (sectionId: string) => {
-    setActiveAddMenuSectionId((prev) =>
-      prev === sectionId ? null : sectionId,
+  const handleAddBlockRequest = (sectionId: string, index: number) => {
+    setActiveAddMenuLocation((prev) =>
+      prev && prev.sectionId === sectionId && prev.index === index
+        ? null
+        : { sectionId, index },
     );
   };
 
-  const handleBlockTypeSelect = (sectionId: string, type: BlockType) => {
-    setActiveAddMenuSectionId(null);
-    const blockId = generateBlockId();
-    const section = canvasState.sections.find((sec) => sec.id === sectionId);
-    let block: BaseBlock | null = null;
-    switch (type) {
-      case 'text':
-        block = {
-          id: blockId,
-          type,
-          content: '',
-        };
-        break;
-      case 'chart':
-        block = {
-          id: blockId,
-          type,
-          sourceTableId: '',
-        };
-        break;
-      case 'derived_table':
-        block = {
-          id: blockId,
-          type,
-          sourceTableId: '',
-          sourceBlockId: 'unknown',
-          sourceRange: '',
-          originalIntent: DEFAULT_DERIVED_TABLE_INTENT,
-          lastRegeneratedIntent: DEFAULT_DERIVED_TABLE_INTENT,
-          generatedAt: new Date().toISOString(),
-          isChartable: false,
-          chartReason: 'No data available.',
-          resolvedData: {
-            columns: [],
+  const createEmptyBlock = useCallback(
+    (type: BlockType, namePrefix = 'Canvas') => {
+      const blockId = generateBlockId();
+      switch (type) {
+        case 'text':
+          return {
+            id: blockId,
+            type,
+            title: '',
+            showTitle: true,
+            content: '',
+          } as TextBlock;
+        case 'chart':
+          return {
+            id: blockId,
+            type,
+            title: '',
+            showTitle: true,
+            sourceTableId: '',
+          } as ChartBlock;
+        case 'derived_table':
+          return {
+            id: blockId,
+            type,
+            title: '',
+            showTitle: true,
+            sourceTableId: '',
+            sourceBlockId: 'unknown',
+            sourceRange: '',
+            originalIntent: DEFAULT_DERIVED_TABLE_INTENT,
+            lastRegeneratedIntent: DEFAULT_DERIVED_TABLE_INTENT,
+            generatedAt: new Date().toISOString(),
+            isChartable: false,
+            chartReason: 'No data available.',
+            sources: [],
+            logic: {
+              selectedColumns: [],
+              filters: [],
+              groupBy: [],
+              aggregations: [],
+              renames: {},
+              sortBy: [],
+            },
+            schema: [],
+            resolvedData: {
+              columns: [],
+              rows: [],
+            },
+            columns: ['Column', 'Summary'],
             rows: [],
-          },
-          columns: ['Column', 'Summary'],
-          rows: [],
-          hasData: false,
-          isStale: false,
-        };
-        break;
-      case 'insight':
-        block = {
-          id: blockId,
-          type,
-          sourceBlockId: '',
-          sourceType: null,
-        };
-        break;
-      case 'spreadsheet':
-        if (!hasDataStore) return;
-        const tableData = createTableData(
-          `Canvas_${sectionId}_${Date.now()}`,
-          6,
-          5,
-        );
-        block = {
-          id: blockId,
-          type,
-          tableId: tableData.id,
-        } as SpreadsheetViewBlock;
-        break;
-      default:
-        break;
+            hasData: false,
+            isStale: false,
+          } as DerivedTableBlock;
+        case 'insight':
+          return {
+            id: blockId,
+            type,
+            title: '',
+            showTitle: true,
+            sourceBlockId: '',
+            sourceType: null,
+          } as InsightBlock;
+        case 'spreadsheet':
+          if (!hasDataStore) return null;
+          const tableData = createTableData(
+            `${namePrefix}_${blockId}`,
+            13,
+            8,
+          );
+          return {
+            id: blockId,
+            type,
+            title: '',
+            showTitle: true,
+            tableId: tableData.id,
+          } as SpreadsheetViewBlock;
+        default:
+          return null;
+      }
+    },
+    [createTableData, generateBlockId, hasDataStore],
+  );
+
+  const handleBlockTypeSelect = (sectionId: string, type: BlockType) => {
+    const insertIndex =
+      activeAddMenuLocation?.sectionId === sectionId
+        ? activeAddMenuLocation?.index
+        : null;
+    setActiveAddMenuLocation(null);
+    if (type === 'compound') {
+      setCompoundInsertRequest({
+        sectionId,
+        insertIndex: typeof insertIndex === 'number' ? insertIndex : undefined,
+      });
+      return;
     }
+    const block = createEmptyBlock(type, `Canvas_${sectionId}_${Date.now()}`);
     if (block) {
-      dispatch({ type: 'ADD_BLOCK', sectionId, block });
+      if (typeof insertIndex === 'number') {
+        dispatch({ type: 'INSERT_BLOCK', sectionId, block, index: insertIndex });
+      } else {
+        dispatch({ type: 'ADD_BLOCK', sectionId, block });
+      }
       if (block.type === 'spreadsheet') {
         const spreadsheetBlock = block as SpreadsheetViewBlock;
         if (spreadsheetBlock.tableId) {
@@ -1998,6 +2788,100 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       }
     }
   };
+
+  const handleCompoundInsertConfirm = useCallback(
+    (payload: CompoundInsertPayload) => {
+      const request = compoundInsertRequest;
+      if (!request) return;
+      const sectionIndex = canvasState.sections.findIndex(
+        (sec) => sec.id === request.sectionId,
+      );
+      if (sectionIndex === -1) {
+        setCompoundInsertRequest(null);
+        return;
+      }
+      const section = canvasState.sections[sectionIndex];
+      const blockById = new Map(section.blocks.map((block) => [block.id, block]));
+      const compoundChildIds = new Set<string>();
+      section.blocks.forEach((block) => {
+        if (block.type === 'compound') {
+          (block as CompoundBlock).childBlockIds.forEach((id) =>
+            compoundChildIds.add(id),
+          );
+        }
+      });
+
+      const resolveSelection = (
+        selection: CompoundSlotSelection,
+      ): BaseBlock | null => {
+        if (selection.kind === 'existing') {
+          if (compoundChildIds.has(selection.blockId)) return null;
+          return blockById.get(selection.blockId) ?? null;
+        }
+        return createEmptyBlock(
+          selection.blockType,
+          `Compound_${payload.layout}_${section.id}`,
+        );
+      };
+
+      const leftBlock = resolveSelection(payload.left);
+      const rightBlock = resolveSelection(payload.right);
+      if (!leftBlock || !rightBlock) {
+        setCompoundInsertRequest(null);
+        return;
+      }
+      if (leftBlock.id === rightBlock.id) {
+        setCompoundInsertRequest(null);
+        return;
+      }
+
+      const selectedExistingIds = [
+        payload.left.kind === 'existing' ? payload.left.blockId : null,
+        payload.right.kind === 'existing' ? payload.right.blockId : null,
+      ].filter((id): id is string => Boolean(id));
+      const selectedIndices = selectedExistingIds
+        .map((id) => section.blocks.findIndex((block) => block.id === id))
+        .filter((index) => index >= 0);
+      const fallbackInsertIndex =
+        typeof request.insertIndex === 'number'
+          ? Math.min(Math.max(request.insertIndex, 0), section.blocks.length)
+          : section.blocks.length;
+      const insertIndex =
+        selectedIndices.length > 0
+          ? Math.min(...selectedIndices)
+          : fallbackInsertIndex;
+      const removalIds = new Set(selectedExistingIds);
+
+      const remainingBlocks = section.blocks.filter(
+        (block) => !removalIds.has(block.id),
+      );
+      const childBlockIds = [leftBlock.id, rightBlock.id];
+      const compoundBlock: CompoundBlock = {
+        id: generateBlockId(),
+        type: 'compound',
+        layout: payload.layout,
+        title: '',
+        showTitle: true,
+        childBlockIds,
+      };
+
+      const nextBlocks = [
+        ...remainingBlocks.slice(0, insertIndex),
+        compoundBlock,
+        leftBlock,
+        rightBlock,
+        ...remainingBlocks.slice(insertIndex),
+      ];
+
+      const nextSections = canvasState.sections.map((item, index) =>
+        index === sectionIndex ? { ...item, blocks: nextBlocks } : item,
+      );
+
+      dispatch({ type: 'SET_SECTIONS', sections: nextSections });
+      setCompoundInsertRequest(null);
+    },
+    [canvasState.sections, compoundInsertRequest, createEmptyBlock, dispatch, generateBlockId],
+  );
 
   const updateDataStore = useDataStoreStore((s) => s.updateData);
 
@@ -2127,6 +3011,18 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           schemaVersionId: activeSourceMeta?.schemaVersionId,
         },
       ];
+      const selectedColumnsLogic =
+        request.selectionMode === 'columns' || (request.selectedColumnIds?.length ?? 0) > 0
+          ? {
+              selectedColumns: request.columnNames,
+              selectedColumnIds: request.selectedColumnIds ?? [],
+              filters: [],
+              groupBy: [],
+              aggregations: [],
+              renames: {},
+              sortBy: [],
+            }
+          : undefined;
       const derivedBlock = createDerivedTableBlock({
         blockId: derivedBlockId,
         tableId: request.tableId,
@@ -2138,6 +3034,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         hasData: request.values.length > 0 && request.columnNames.length > 0,
         isStale: false,
         sources: derivedSources,
+        logic: selectedColumnsLogic,
       });
       dispatch({
         type: 'INSERT_BLOCK',
@@ -2171,36 +3068,57 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const block = section.blocks.find((blk) => blk.id === blockId);
       if (!block || block.type !== 'derived_table') return;
       const derived = block as DerivedTableBlock;
-      const bounds = parseRangeString(derived.sourceRange);
-      if (!bounds) return;
       const tableData = getTable(derived.sourceTableId);
       const spreadsheetStore = getSpreadsheetStoreByBlockId(derived.sourceBlockId);
       const storeState = spreadsheetStore?.getState() ?? null;
-      let effectiveBounds: RangeBounds | null = bounds;
-      if (tableData) {
-        effectiveBounds = clampBoundsToLimits(effectiveBounds, tableData.rows, tableData.cols);
-      }
-      if (effectiveBounds && storeState) {
-        effectiveBounds = clampBoundsToLimits(effectiveBounds, storeState.rows, storeState.cols);
-      }
-      const rangeString = effectiveBounds
-        ? buildRangeString(effectiveBounds)
-        : derived.sourceRange;
+      const bounds = parseRangeString(derived.sourceRange);
       let values: Array<Array<string | number | boolean | null>> = [];
-      if (effectiveBounds) {
-        if (spreadsheetStore) {
-          values = collectRangeValuesFromSpreadsheetStore(spreadsheetStore, effectiveBounds);
+      let columnNames: string[] = [];
+      let rangeString = derived.sourceRange;
+
+      if (bounds) {
+        let effectiveBounds: RangeBounds | null = bounds;
+        if (tableData) {
+          effectiveBounds = clampBoundsToLimits(effectiveBounds, tableData.rows, tableData.cols);
         }
-        if (!values.length && tableData) {
-          values = collectRangeValues(tableData, effectiveBounds);
+        if (effectiveBounds && storeState) {
+          effectiveBounds = clampBoundsToLimits(effectiveBounds, storeState.rows, storeState.cols);
+        }
+        rangeString = effectiveBounds ? buildRangeString(effectiveBounds) : derived.sourceRange;
+        if (effectiveBounds) {
+          if (spreadsheetStore) {
+            values = collectRangeValuesFromSpreadsheetStore(spreadsheetStore, effectiveBounds);
+          }
+          if (!values.length && tableData) {
+            values = collectRangeValues(tableData, effectiveBounds);
+          }
+        }
+        columnNames =
+          tableData && effectiveBounds
+            ? deriveColumnNames(tableData, effectiveBounds)
+            : effectiveBounds
+              ? buildRangeColumnPlaceholders(effectiveBounds)
+              : [];
+      } else {
+        if (!tableData) return;
+        const columnIndices = resolveSelectedColumnIndices(
+          tableData,
+          derived.logic?.selectedColumnIds ?? null,
+          derived.logic?.selectedColumns ?? null,
+        );
+        if (!columnIndices || columnIndices.length === 0) return;
+        const rowCount = tableData.rowData?.length ?? storeState?.rows ?? 0;
+        if (spreadsheetStore) {
+          values = collectColumnValuesFromSpreadsheetStore(spreadsheetStore, columnIndices, rowCount);
+        }
+        if (!values.length) {
+          values = collectColumnValues(tableData, columnIndices, rowCount);
+        }
+        columnNames = deriveColumnNamesFromIndices(tableData, columnIndices);
+        if (!rangeString?.trim()) {
+          rangeString = `Columns: ${columnNames.join(', ')}`;
         }
       }
-      const columnNames =
-        tableData && effectiveBounds
-          ? deriveColumnNames(tableData, effectiveBounds)
-          : effectiveBounds
-            ? buildRangeColumnPlaceholders(effectiveBounds)
-            : [];
       const hasData = values.length > 0 && columnNames.length > 0;
       const normalizedIntent =
         intentOverride?.trim() ||
@@ -2214,12 +3132,14 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         range: rangeString,
         columnNames,
         values,
+        title: derived.title,
         intent: normalizedIntent,
         originalIntent: derived.originalIntent,
         generatedAt: new Date().toISOString(),
         hasData,
         isStale: false,
         sources: derived.sources,
+        logic: derived.logic,
       });
       dispatch({
         type: 'UPDATE_BLOCK',
@@ -2473,10 +3393,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         style={{
           width: '100%',
           minHeight: 0,
-          padding: '32px 0 48px',
+          padding: '24px 0 40px',
           display: 'flex',
           flexDirection: 'column',
-          gap: '16px',
+          gap: '20px',
           boxSizing: 'border-box',
           overflowY: 'auto',
           overflowX: 'hidden',
@@ -2513,14 +3433,17 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             sections={canvasState.sections}
             onTitleChange={handleTitleChange}
             onRequestAddBlock={handleAddBlockRequest}
-            activeAddMenuSectionId={activeAddMenuSectionId}
+            activeAddMenuLocation={activeAddMenuLocation}
             onBlockTypeSelect={handleBlockTypeSelect}
+            onBlockTitleChange={handleBlockTitleChange}
             onDeleteBlock={handleDeleteBlock}
             onReorderBlock={handleReorderBlock}
             onTextContextChange={handleTextContextChange}
             onTextActionRegister={handleTextActionRegister}
             onTextBlockContentChange={handleTextBlockContentChange}
             onTextMarkAssertion={handleMarkTextAssertion}
+            onAssertionInspect={handleAssertionInspect}
+            pendingAssertionNodeId={pendingAssertionNodeId}
             onBlockPointerDown={handleBlockPointerDown}
             onRequestNormalizeStructure={handleRequestNormalizeStructure}
             onBlockFocus={handleBlockFocus}
@@ -2529,29 +3452,13 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             onBlockRequestRegenerate={handleDerivedTableRegenerate}
             onInsightUpdate={handleInsightUpdate}
             onChartUpdate={handleChartUpdate}
+            onDerivedTableTitleChange={handleBlockTitleChange}
             onSpreadsheetInsertSource={handleSpreadsheetInsertSource}
             onCanvasPointerDown={handleCanvasBackgroundPointerDown}
             onDerivedTableSourceNavigate={handleDerivedTableSourceNavigate}
             variantMode={variantMode}
+            onRequestAddSection={handleAddSection}
           />
-
-          <button
-            type="button"
-            onClick={handleAddSection}
-            style={{
-              alignSelf: 'flex-start',
-              padding: '8px 16px',
-              borderRadius: '999px',
-              border: '1px solid #d1d5db',
-              background: 'transparent',
-              color: '#1d4ed8',
-              fontWeight: 600,
-              cursor: 'pointer',
-              letterSpacing: '0.02em',
-            }}
-          >
-            + Add section
-          </button>
           {normalizationRequest ? (
             <TextStructureNormalizationModal
               open
@@ -2569,6 +3476,42 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 );
                 setNormalizationRequest(null);
               }}
+            />
+          ) : null}
+          {compoundInsertRequest ? (
+            <CompoundBlockInsertModal
+              open
+              sectionTitle={
+                canvasState.sections.find(
+                  (section) => section.id === compoundInsertRequest.sectionId,
+                )?.title ?? 'Section'
+              }
+              blocks={
+                canvasState.sections.find(
+                  (section) => section.id === compoundInsertRequest.sectionId,
+                )?.blocks ?? []
+              }
+              hasDataStore={hasDataStore}
+              onCancel={() => setCompoundInsertRequest(null)}
+              onConfirm={handleCompoundInsertConfirm}
+            />
+          ) : null}
+          {assertionDraft || activeAssertion ? (
+            <AssertionBindingPanel
+              open
+              metrics={assertionSources.metrics}
+              measures={assertionSources.measures}
+              timeRanges={assertionSources.timeRanges}
+              segments={assertionSources.segments}
+              assertionDraft={assertionDraft}
+              boundAssertion={activeAssertion}
+              evaluation={activeAssertionEvaluation}
+              onPreviewDirectional={previewDirectionalAssertion}
+              onPreviewEvaluation={previewAssertionEvaluation}
+              readOnly={Boolean(activeAssertion && !isAssertionEditing)}
+              onRequestEdit={() => setIsAssertionEditing(true)}
+              onCancel={handleAssertionPanelCancel}
+              onConfirm={handleAssertionPanelConfirm}
             />
           ) : null}
         </div>

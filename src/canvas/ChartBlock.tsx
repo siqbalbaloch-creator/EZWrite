@@ -4,6 +4,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  Legend,
   Line,
   LineChart,
   Pie,
@@ -31,7 +32,7 @@ type ChartSeries =
       status: 'ready';
       data: Array<Record<string, string | number>>;
       categoryKey: string;
-      metricKey: string;
+      metricKeys: string[];
     }
   | { status: 'empty' | 'invalid' };
 
@@ -90,9 +91,18 @@ const usePrefersReducedMotion = () => {
 
 const formatDerivedTableLabel = (table: DerivedTableBlock) => {
   const category = table.chartSpec?.categoryKey?.trim();
-  const metric = table.chartSpec?.metricKey?.trim();
-  if (category && metric) {
-    return `${category} - ${metric} (Derived)`;
+  const metrics =
+    table.chartSpec?.metricKeys?.length
+      ? table.chartSpec.metricKeys
+      : table.chartSpec?.metricKey
+        ? [table.chartSpec.metricKey]
+        : [];
+  const metricLabel =
+    metrics.length > 1
+      ? `${metrics[0]} +${metrics.length - 1}`
+      : metrics[0];
+  if (category && metricLabel) {
+    return `${category} - ${metricLabel} (Derived)`;
   }
   const intent =
     table.lastRegeneratedIntent?.trim() ||
@@ -142,30 +152,49 @@ const buildChartSeries = (
   }
 
   const categoryKey = chartSpec.categoryKey;
-  const metricKey = chartSpec.metricKey;
+  const metricKeys = Array.from(
+    new Set(
+      (chartSpec.metricKeys?.length ? chartSpec.metricKeys : [chartSpec.metricKey])
+        .map((key) => String(key ?? '').trim())
+        .filter(Boolean),
+    ),
+  );
   const categoryIndex = resolvedData.columns.findIndex(
     (column) => String(column ?? '').trim() === categoryKey,
   );
-  const metricIndex = resolvedData.columns.findIndex(
-    (column) => String(column ?? '').trim() === metricKey,
-  );
+  const metricIndices = metricKeys
+    .map((metricKey) => ({
+      metricKey,
+      index: resolvedData.columns.findIndex(
+        (column) => String(column ?? '').trim() === metricKey,
+      ),
+    }))
+    .filter((entry) => entry.index !== -1);
 
-  if (categoryIndex === -1 || metricIndex === -1) {
+  if (categoryIndex === -1 || metricIndices.length === 0) {
     return { status: 'invalid' };
   }
 
   const data: Array<Record<string, string | number>> = [];
   resolvedData.rows.forEach((row, rowIndex) => {
-    const metricCell = parseCell(row?.[metricIndex]);
-    if (metricCell.kind !== 'numeric') return;
     const rawCategory = row?.[categoryIndex];
     const category = isBlank(rawCategory)
       ? `Row ${rowIndex + 1}`
       : String(rawCategory).trim();
-    data.push({
+    const rowEntry: Record<string, string | number> = {
       [categoryKey]: category,
-      [metricKey]: metricCell.value,
+    };
+    let hasNumeric = false;
+    metricIndices.forEach(({ metricKey, index }) => {
+      const metricCell = parseCell(row?.[index]);
+      if (metricCell.kind === 'numeric') {
+        rowEntry[metricKey] = metricCell.value;
+        hasNumeric = true;
+      }
     });
+    if (hasNumeric) {
+      data.push(rowEntry);
+    }
   });
 
   if (data.length === 0) return { status: 'empty' };
@@ -174,7 +203,7 @@ const buildChartSeries = (
     status: 'ready',
     data,
     categoryKey,
-    metricKey,
+    metricKeys: metricIndices.map((entry) => entry.metricKey),
   };
 };
 
@@ -335,10 +364,22 @@ export const ChartBlockView: React.FC<{
   }, [linkedUpdatedAt]);
 
   const controlsStyle: React.CSSProperties = {
+    display: 'grid',
+    gap: '8px',
+  };
+
+  const controlsRowStyle: React.CSSProperties = {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: '12px',
+    flexWrap: 'wrap',
+  };
+
+  const sourceRowStyle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
     flexWrap: 'wrap',
   };
 
@@ -352,19 +393,19 @@ export const ChartBlockView: React.FC<{
   const selectorStyle: React.CSSProperties = {
     padding: '4px 10px',
     borderRadius: '999px',
-    border: '1px solid #d1d5db',
-    background: '#ffffff',
-    fontSize: '0.8rem',
+    border: '1px solid rgba(15, 23, 42, 0.12)',
+    background: 'transparent',
+    fontSize: '0.82rem',
     color: '#111827',
   };
 
   const chartWrapperStyle: React.CSSProperties = {
     width: '100%',
-    minHeight: '220px',
-    borderRadius: '12px',
-    border: '1px solid #e5e7eb',
-    background: '#ffffff',
-    padding: '12px',
+    minHeight: '300px',
+    borderRadius: '8px',
+    border: '1px solid rgba(15, 23, 42, 0.06)',
+    background: 'transparent',
+    padding: '14px',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
@@ -375,10 +416,15 @@ export const ChartBlockView: React.FC<{
     fontSize: '0.9rem',
   };
 
+  const updatedStyle: React.CSSProperties = {
+    fontSize: '0.85rem',
+    color: '#475569',
+  };
+
   const buttonStyle = (active: boolean): React.CSSProperties => ({
     padding: '4px 10px',
     borderRadius: '999px',
-    border: '1px solid #d1d5db',
+    border: '1px solid rgba(15, 23, 42, 0.12)',
     background: active ? '#111827' : 'transparent',
     color: active ? '#ffffff' : '#1f2937',
     fontSize: '0.75rem',
@@ -415,10 +461,15 @@ export const ChartBlockView: React.FC<{
       );
     }
 
+    const primaryMetricKey = series.metricKeys[0];
+    if (!primaryMetricKey) {
+      return <div style={chartHintStyle}>No data to display</div>;
+    }
+
     if (chartKind === 'pie') {
       const pieData = series.data
         .map((row) => {
-          const value = row[series.metricKey];
+          const value = row[primaryMetricKey];
           if (typeof value !== 'number') return null;
           return {
             name: String(row[series.categoryKey]),
@@ -432,14 +483,14 @@ export const ChartBlockView: React.FC<{
       }
 
       return (
-        <ResponsiveContainer width="100%" height={240}>
+        <ResponsiveContainer width="100%" height={280}>
           <PieChart key={animationKey}>
             <Pie
               data={pieData}
               dataKey="value"
               nameKey="name"
-              innerRadius={42}
-              outerRadius={80}
+              innerRadius={48}
+              outerRadius={92}
               isAnimationActive={shouldAnimate}
               animationDuration={PIE_ANIMATION_MS}
               animationEasing={CHART_EASING}
@@ -459,42 +510,50 @@ export const ChartBlockView: React.FC<{
 
     if (chartKind === 'line') {
       return (
-        <ResponsiveContainer width="100%" height={240}>
+        <ResponsiveContainer width="100%" height={280}>
           <LineChart key={animationKey} data={series.data}>
             <CartesianGrid stroke="#e5e7eb" strokeDasharray="3 3" />
             <XAxis dataKey={series.categoryKey} />
             <YAxis />
             <Tooltip />
-            <Line
-              type="monotone"
-              dataKey={series.metricKey}
-              stroke={CHART_COLORS[0]}
-              strokeWidth={2}
-              dot={{ r: 3 }}
-              isAnimationActive={shouldAnimate}
-              animationDuration={LINE_ANIMATION_MS}
-              animationEasing={CHART_EASING}
-            />
+            {series.metricKeys.map((metricKey, metricIndex) => (
+              <Line
+                key={metricKey}
+                type="monotone"
+                dataKey={metricKey}
+                stroke={CHART_COLORS[metricIndex % CHART_COLORS.length]}
+                strokeWidth={2}
+                dot={{ r: 3 }}
+                isAnimationActive={shouldAnimate}
+                animationDuration={LINE_ANIMATION_MS}
+                animationEasing={CHART_EASING}
+              />
+            ))}
+            {series.metricKeys.length > 1 && <Legend />}
           </LineChart>
         </ResponsiveContainer>
       );
     }
 
     return (
-      <ResponsiveContainer width="100%" height={240}>
+      <ResponsiveContainer width="100%" height={280}>
         <BarChart key={animationKey} data={series.data}>
           <CartesianGrid stroke="#e5e7eb" strokeDasharray="3 3" />
           <XAxis dataKey={series.categoryKey} />
           <YAxis />
           <Tooltip />
-          <Bar
-            dataKey={series.metricKey}
-            fill={CHART_COLORS[0]}
-            radius={[4, 4, 0, 0]}
-            isAnimationActive={shouldAnimate}
-            animationDuration={BAR_ANIMATION_MS}
-            animationEasing={CHART_EASING}
-          />
+          {series.metricKeys.map((metricKey, metricIndex) => (
+            <Bar
+              key={metricKey}
+              dataKey={metricKey}
+              fill={CHART_COLORS[metricIndex % CHART_COLORS.length]}
+              radius={[4, 4, 0, 0]}
+              isAnimationActive={shouldAnimate}
+              animationDuration={BAR_ANIMATION_MS}
+              animationEasing={CHART_EASING}
+            />
+          ))}
+          {series.metricKeys.length > 1 && <Legend />}
         </BarChart>
       </ResponsiveContainer>
     );
@@ -508,38 +567,34 @@ export const ChartBlockView: React.FC<{
     >
       <div className="canvas-block-placeholder-label">Chart</div>
       <div style={controlsStyle}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <span style={labelStyle}>Source</span>
-          <select
-            value={selectedTableId}
-            onChange={(event) => setSelectedTableId(event.target.value)}
-            style={selectorStyle}
-            disabled={tables.length === 0}
-            aria-label="Derived table source"
-          >
-            <option value="">Unassigned</option>
-            {tables.map((table) => (
-              <option
-                key={table.id}
-                value={table.id}
-                disabled={!table.isChartable}
-                title={
-                  table.isChartable
-                    ? undefined
-                    : "This summary can't be visualized as a chart."
-                }
-              >
-                {formatDerivedTableOptionLabel(table)}
-              </option>
-            ))}
-          </select>
-          {updatedLabel && derivedTable && (
-            <span style={{ fontSize: '0.75rem', color: '#6b7280' }}>
-              Updated {updatedLabel}
-            </span>
-          )}
-        </div>
-        <div style={{ display: 'flex', gap: '6px' }}>
+        <div style={controlsRowStyle}>
+          <div style={sourceRowStyle}>
+            <span style={labelStyle}>Source</span>
+            <select
+              value={selectedTableId}
+              onChange={(event) => setSelectedTableId(event.target.value)}
+              style={selectorStyle}
+              disabled={tables.length === 0}
+              aria-label="Derived table source"
+            >
+              <option value="">Unassigned</option>
+              {tables.map((table) => (
+                <option
+                  key={table.id}
+                  value={table.id}
+                  disabled={!table.isChartable}
+                  title={
+                    table.isChartable
+                      ? undefined
+                      : "This summary can't be visualized as a chart."
+                  }
+                >
+                  {formatDerivedTableOptionLabel(table)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div style={{ display: 'flex', gap: '6px' }}>
           <button
             type="button"
             onClick={() => setChartKind('bar')}
@@ -568,6 +623,10 @@ export const ChartBlockView: React.FC<{
             Pie
           </button>
         </div>
+        </div>
+        {updatedLabel && derivedTable && (
+          <div style={updatedStyle}>Updated {updatedLabel}</div>
+        )}
       </div>
       <div style={chartWrapperStyle}>{renderChartBody()}</div>
     </div>

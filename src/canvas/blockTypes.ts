@@ -1,16 +1,32 @@
 import type { TextActionHandler } from '../ai/previewTypes';
-import type { Assertion } from '../truth/assertions';
-import type { TextContext } from './textContext';
+import type { TextContext, AssertionSelectionPayload } from './textContext';
 import type { HeadingLevel, ListSegment } from '../utils/textStructureNormalizer';
+
+export type BlockType =
+  | 'spreadsheet'
+  | 'text'
+  | 'chart'
+  | 'derived_table'
+  | 'insight'
+  | 'compound';
 
 export const DEFAULT_DERIVED_TABLE_INTENT =
   'Summarize the selected data into a clean table.';
 
-export type BlockType = 'spreadsheet' | 'text' | 'chart' | 'derived_table' | 'insight';
+export const DEFAULT_BLOCK_TITLES: Record<BlockType, string> = {
+  text: 'Untitled Text',
+  spreadsheet: 'Untitled Spreadsheet',
+  chart: 'Untitled Chart',
+  derived_table: 'Untitled Derived table',
+  insight: 'Untitled Insight',
+  compound: 'Untitled Comparison / Layout',
+};
 
 export interface BaseBlock {
   id: string;
   type: BlockType;
+  title?: string;
+  showTitle?: boolean;
 }
 
 export interface SpreadsheetViewBlock extends BaseBlock {
@@ -21,7 +37,7 @@ export interface SpreadsheetViewBlock extends BaseBlock {
 export interface TextBlock extends BaseBlock {
   type: 'text';
   content: string;
-  assertions?: Assertion[];
+  assertionIds?: string[];
   normalizationReceipts?: TextNormalizationReceipt[];
 }
 
@@ -98,6 +114,7 @@ export interface DerivedSort {
 
 export interface DerivedTableLogic {
   selectedColumns: string[];
+  selectedColumnIds?: string[];
   filters: DerivedFilter[];
   groupBy: string[];
   aggregations: DerivedAggregation[];
@@ -133,6 +150,7 @@ export interface DerivedTableBlock extends BaseBlock {
   chartSpec?: {
     categoryKey: string;
     metricKey: string;
+    metricKeys?: string[];
   };
   resolvedData: {
     columns: string[];
@@ -156,6 +174,14 @@ export interface InsightBlock extends BaseBlock {
   manualTitle?: string;
   manualParagraphs?: string[];
   traceabilityHandle?: TraceabilityHandle;
+}
+
+export type CompoundLayoutType = 'two_chart' | 'table_chart' | 'kpi_pair';
+
+export interface CompoundBlock extends BaseBlock {
+  type: 'compound';
+  layout: CompoundLayoutType;
+  childBlockIds: string[];
 }
 
 export type TraceabilityHandle = {
@@ -200,8 +226,19 @@ export type BlockRendererOptions = {
   onDerivedTableComputeFingerprint?: (blockId: string | null) => string | null;
   onTextMarkAssertion?: (
     blockId: string,
-    payload: { nodeId: string },
+    payload: AssertionSelectionPayload,
   ) => void;
+  onAssertionInspect?: (
+    blockId: string,
+    assertionId: string,
+    mode?: 'view' | 'edit',
+  ) => void;
+  pendingAssertionNodeId?: string | null;
+  resolveBlockById?: (blockId: string) => BaseBlock | null;
+  renderEmbeddedBlock?: (
+    block: BaseBlock,
+    options?: { slot?: 'left' | 'right' },
+  ) => JSX.Element;
 };
 
 export type BlockRenderer = (block: BaseBlock, options?: BlockRendererOptions) => JSX.Element;

@@ -41,6 +41,16 @@ type ResolvedSource =
   };
 
 const normalizeHandleValue = (value: unknown) => String(value ?? '').trim();
+const resolvePrimaryMetricKey = (table?: { chartSpec?: { metricKeys?: string[]; metricKey?: string } } | null) => {
+  if (!table?.chartSpec) return '';
+  const keys =
+    table.chartSpec.metricKeys && table.chartSpec.metricKeys.length > 0
+      ? table.chartSpec.metricKeys
+      : table.chartSpec.metricKey
+        ? [table.chartSpec.metricKey]
+        : [];
+  return normalizeHandleValue(keys[0] ?? '');
+};
 
 const normalizeHandle = (handle: TraceabilityHandle | null | undefined) => {
   if (!handle) return null;
@@ -246,7 +256,7 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
       const table = getById(block.sourceBlockId);
       if (!table) return null;
       const metricName =
-        normalizeHandleValue(table.chartSpec?.metricKey) ||
+        resolvePrimaryMetricKey(table) ||
         normalizeHandleValue(table.resolvedData?.columns?.[1]) ||
         normalizeHandleValue(table.resolvedData?.columns?.[0]);
       const timeWindow = normalizeHandleValue(table.chartSpec?.categoryKey);
@@ -263,7 +273,7 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
       const derivedId = normalizeHandleValue(chart.derivedTableId);
       const table = derivedId ? getById(derivedId) : null;
       const metricName =
-        normalizeHandleValue(table?.chartSpec?.metricKey) ||
+        resolvePrimaryMetricKey(table) ||
         normalizeHandleValue(table?.resolvedData?.columns?.[1]) ||
         normalizeHandleValue(table?.resolvedData?.columns?.[0]);
       const timeWindow = normalizeHandleValue(table?.chartSpec?.categoryKey);

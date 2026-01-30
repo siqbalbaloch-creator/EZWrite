@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { TimeSnapshot, VersionStamp } from './types';
 
 export const computeVersionStamp = (snapshot: TimeSnapshot): VersionStamp => {
-  const payload = ${snapshot.timestamp}||;
+  const payload = `${snapshot.timestamp ?? ''}|${snapshot.documentVersion ?? ''}|${snapshot.auditBundleHash ?? ''}`;
   const stamp = createHash('sha256').update(payload).digest('hex');
   return {
     stamp,

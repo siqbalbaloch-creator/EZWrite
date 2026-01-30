@@ -40,6 +40,7 @@ const SLIDE_TYPE_BY_BLOCK: Record<BlockType, PresentationSlideType | null> = {
   insight: 'insight',
   derived_table: 'data',
   spreadsheet: 'data',
+  compound: null,
 };
 
 const PRIMARY_ELIGIBLE_TYPES: BlockType[] = ['text', 'chart', 'insight'];

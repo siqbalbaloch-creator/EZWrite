@@ -244,6 +244,69 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
   }, [resolvedTable, columnModeColumnId]);
   const isColumnMode = selectedColumnIds.length > 0 && columnIndex >= 0;
 
+  const columnSelection = useMemo(() => {
+    if (!resolvedTable || selectedColumnIds.length === 0) return null;
+    const columns = resolvedTable.columns ?? [];
+    if (columns.length === 0) return null;
+    const colIndexById = new Map(columns.map((col, idx) => [col.id, idx]));
+    const seen = new Set<number>();
+    const orderedIndices: number[] = [];
+    const orderedIds: string[] = [];
+    selectedColumnIds.forEach((colId) => {
+      const idx = colIndexById.get(colId);
+      if (typeof idx !== 'number') return;
+      if (seen.has(idx)) return;
+      seen.add(idx);
+      orderedIndices.push(idx);
+      orderedIds.push(colId);
+    });
+    if (orderedIndices.length === 0) return null;
+
+    const rowCount = resolvedTable.rowData?.length ?? resolvedTable.rows ?? 0;
+    const values: Array<Array<string | number | boolean | null>> = [];
+    for (let row = 0; row < rowCount; row += 1) {
+      const rowEntry = resolvedTable.rowData?.[row];
+      const rowValues: Array<string | number | boolean | null> = [];
+      orderedIndices.forEach((colIdx) => {
+        const columnId = columns[colIdx]?.id;
+        let cellValue: string | number | boolean | null = null;
+        if (rowEntry && columnId) {
+          cellValue = rowEntry.values?.[columnId] ?? null;
+        }
+        if ((cellValue === null || cellValue === undefined) && resolvedTable.cells) {
+          const key = getCellId(row, colIdx);
+          cellValue = resolvedTable.cells[key]?.value ?? null;
+        }
+        rowValues.push(cellValue ?? null);
+      });
+      values.push(rowValues);
+    }
+
+    const columnNames = orderedIndices.map((colIdx) => {
+      const column = columns[colIdx];
+      if (column?.name) return column.name;
+      if (column?.id) return column.id;
+      return `Column ${colIdx + 1}`;
+    });
+    const sortedIndices = [...orderedIndices].sort((a, b) => a - b);
+    const isContiguous = sortedIndices.every((val, idx) => idx === 0 || val === sortedIndices[idx - 1] + 1);
+    const range =
+      rowCount > 0 && isContiguous
+        ? (() => {
+            const start = getCellId(0, sortedIndices[0]);
+            const end = getCellId(Math.max(0, rowCount - 1), sortedIndices[sortedIndices.length - 1]);
+            return start === end ? start : `${start}:${end}`;
+          })()
+        : `Columns: ${columnNames.join(', ')}`;
+
+    return {
+      range,
+      columnNames,
+      columnIds: orderedIds,
+      values,
+    };
+  }, [resolvedTable, selectedColumnIds]);
+
   const selectionMatrix = useMemo(() => {
     if (!resolvedTable || !selectionBounds) return [];
     const values: Array<Array<string | number | boolean | null>> = [];
@@ -292,29 +355,50 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
     return start === end ? start : `${start}:${end}`;
   }, [selectionBounds]);
 
-  const canCreateDerivedTable =
-    Boolean(onRequestCreateDerivedTable) &&
-    Boolean(resolvedTableId) &&
-    Boolean(selectionRange) &&
-    selectionMatrix.length > 0 &&
-    Boolean(sourceMeta?.sourceId);
-
-  const handleCreateDerivedTable = useCallback(() => {
-    if (!canCreateDerivedTable) return;
-    onRequestCreateDerivedTable?.({
-      blockId: sheetId,
-      tableId: resolvedTableId,
+  const derivedSelection = useMemo(() => {
+    if (columnSelection) {
+      return {
+        range: columnSelection.range,
+        columnNames: columnSelection.columnNames,
+        values: columnSelection.values,
+        columnIds: columnSelection.columnIds,
+        mode: 'columns' as const,
+      };
+    }
+    if (!selectionRange) return null;
+    return {
       range: selectionRange,
       columnNames: selectionColumnNames,
       values: selectionMatrix,
+      mode: 'cells' as const,
+    };
+  }, [columnSelection, selectionColumnNames, selectionMatrix, selectionRange]);
+
+  const canCreateDerivedTable =
+    Boolean(onRequestCreateDerivedTable) &&
+    Boolean(resolvedTableId) &&
+    Boolean(derivedSelection?.range) &&
+    Boolean(derivedSelection?.columnNames?.length) &&
+    (derivedSelection?.values?.length ?? 0) > 0 &&
+    Boolean(sourceMeta?.sourceId);
+
+  const handleCreateDerivedTable = useCallback(() => {
+    if (!canCreateDerivedTable || !derivedSelection) return;
+    onRequestCreateDerivedTable?.({
+      blockId: sheetId,
+      tableId: resolvedTableId,
+      range: derivedSelection.range,
+      columnNames: derivedSelection.columnNames,
+      values: derivedSelection.values,
+      selectedColumnIds:
+        derivedSelection.mode === 'columns' ? derivedSelection.columnIds : undefined,
+      selectionMode: derivedSelection.mode,
     });
   }, [
     canCreateDerivedTable,
+    derivedSelection,
     onRequestCreateDerivedTable,
     resolvedTableId,
-    selectionColumnNames,
-    selectionMatrix,
-    selectionRange,
     sheetId,
   ]);
 
@@ -1011,6 +1095,16 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
 
   const columnPaletteContextActions = useMemo<ContextActionItem[]>(() => {
     if (!isColumnMode) return [];
+    const label = sourceMeta?.sourceId
+      ? 'Create Derived Table'
+      : 'Derived tables require a registered source';
+    const derivedTableAction: ContextActionItem = {
+      id: 'sheet-column-create-derived-table',
+      label,
+      icon: <Table size={16} />,
+      onClick: handleCreateDerivedTable,
+      disabled: !canCreateDerivedTable,
+    };
     const colorActions = HEADER_COLOR_OPTIONS.map((option) => ({
       id: `sheet-column-header-color-${option.id}`,
       label: 'Header color',
@@ -1035,12 +1129,15 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
         selectedColumnIds.length === 0 ||
         selectedColumnIds.every((colId) => !columnHeaderColors[colId]),
     };
-    return [...colorActions, clearFormattingAction];
+    return [derivedTableAction, ...colorActions, clearFormattingAction];
   }, [
     columnHeaderColors,
+    canCreateDerivedTable,
+    handleCreateDerivedTable,
     isColumnMode,
     selectedColumnIds,
     setColumnHeaderColor,
+    sourceMeta,
   ]);
 
   const paletteActions = useMemo(
@@ -1082,10 +1179,13 @@ export const QuantumSelectionPalette: React.FC<QuantumSelectionPaletteProps> = (
   const isActiveSpreadsheetFocused = useCallback(() => {
     if (!sheetId || typeof document === 'undefined') return false;
     const focusedShell =
-      document.querySelector<HTMLElement>('.qs-block-shell.is-focused') ??
-      document.querySelector<HTMLElement>('.canvas-block.is-focused');
-    const focusedId = focusedShell?.dataset.blockId ?? null;
-    return focusedId === sheetId;
+      document.querySelector<HTMLElement>(
+        `.qs-block-shell.is-focused[data-block-id="${sheetId}"]`,
+      ) ??
+      document.querySelector<HTMLElement>(
+        `.canvas-block.is-focused[data-block-id="${sheetId}"]`,
+      );
+    return Boolean(focusedShell);
   }, [sheetId]);
 
   const showPaletteForRect = useCallback(
@@ -1306,4 +1406,6 @@ export interface DerivedTableRequest {
   columnNames: string[];
   values: Array<Array<string | number | boolean | null>>;
   intent?: string | null;
+  selectedColumnIds?: string[];
+  selectionMode?: 'columns' | 'cells';
 }

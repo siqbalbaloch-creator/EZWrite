@@ -4,6 +4,11 @@
 // respects manual page-break nodes, and adds page numbers.
 
 import html2pdf from 'html2pdf.js';
+import type { PresentationTone } from '../Services/presentationPreviewState';
+import {
+  DefaultEnterpriseTheme,
+  getExportThemeForTone,
+} from '../Services/presentationExportTheme';
 
 export interface PdfExportOptions {
   title?: string;
@@ -11,6 +16,7 @@ export interface PdfExportOptions {
   addPageNumbers?: boolean;
   fontSize?: number;
   lineHeight?: number;
+  tone?: PresentationTone;
 }
 
 /**
@@ -29,6 +35,7 @@ export async function generatePdfFromHtml(
     title = 'Document',
     author = 'EZWrite',
     addPageNumbers = true,
+    tone,
   } = options;
 
   // 1. Find the rendered editor page
@@ -48,16 +55,45 @@ export async function generatePdfFromHtml(
 
   const clone = source.cloneNode(true) as HTMLElement;
   clone.style.boxShadow = 'none'; // remove page shadow in export if you have one
+  clone.classList.add('export-theme');
+
+  const theme = getExportThemeForTone(tone);
+  const paddingScaleX = theme.marginX / DefaultEnterpriseTheme.marginX;
+  const paddingScaleY = theme.marginY / DefaultEnterpriseTheme.marginY;
+  const fontScale = theme.bodyFontSize / DefaultEnterpriseTheme.bodyFontSize;
+  const lineScale = theme.bodyLineSpacing / DefaultEnterpriseTheme.bodyLineSpacing;
+  const basePadding = 96;
+  const paddingX = Math.round(basePadding * paddingScaleX);
+  const paddingY = Math.round(basePadding * paddingScaleY);
+
+  const themeStyle = document.createElement('style');
+  themeStyle.textContent = `
+    .export-theme {
+      padding: ${paddingY}px ${paddingX}px;
+    }
+    .export-theme .ProseMirror {
+      font-size: ${(11 * fontScale).toFixed(2)}pt;
+      line-height: ${(1.6 * lineScale).toFixed(2)};
+    }
+  `;
 
   container.appendChild(clone);
+  container.appendChild(themeStyle);
   document.body.appendChild(container);
 
   try {
     // 3. Configure html2pdf
+    const marginScaleX = theme.marginX / DefaultEnterpriseTheme.marginX;
+    const marginScaleY = theme.marginY / DefaultEnterpriseTheme.marginY;
+    const marginTop = Math.round(20 * marginScaleY);
+    const marginLeft = Math.round(20 * marginScaleX);
+    const marginBottom = Math.round(30 * marginScaleY);
+    const marginRight = Math.round(20 * marginScaleX);
+
     const worker = html2pdf()
       .from(clone)
       .set({
-        margin: [20, 20, 30, 20], // top, left, bottom, right (pt)
+        margin: [marginTop, marginLeft, marginBottom, marginRight], // top, left, bottom, right (pt)
         filename: `${title}.pdf`,
         image: { type: 'jpeg', quality: 0.98 },
         html2canvas: {

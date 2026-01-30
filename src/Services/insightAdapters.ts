@@ -30,11 +30,24 @@ const parseCell = (value: unknown): ParsedCell => {
   return { kind: 'text', value: text };
 };
 
+const resolveMetricKeys = (table: DerivedTableBlock) => {
+  if (table.chartSpec?.metricKeys && table.chartSpec.metricKeys.length > 0) {
+    return table.chartSpec.metricKeys.map((key) => String(key ?? '').trim()).filter(Boolean);
+  }
+  if (table.chartSpec?.metricKey) {
+    const key = String(table.chartSpec.metricKey).trim();
+    return key ? [key] : [];
+  }
+  return [];
+};
+
 export const formatDerivedTableLabel = (table: DerivedTableBlock) => {
   const category = table.chartSpec?.categoryKey?.trim();
-  const metric = table.chartSpec?.metricKey?.trim();
-  if (category && metric) {
-    return `${category} - ${metric} (Derived)`;
+  const metrics = resolveMetricKeys(table);
+  const metricLabel =
+    metrics.length > 1 ? `${metrics[0]} +${metrics.length - 1}` : metrics[0];
+  if (category && metricLabel) {
+    return `${category} - ${metricLabel} (Derived)`;
   }
   const intent =
     table.lastRegeneratedIntent?.trim() ||
@@ -141,7 +154,8 @@ const extractSummaryMetadata = (table: DerivedTableBlock) => {
 const buildChartPoints = (table: DerivedTableBlock) => {
   if (!table.chartSpec || !table.resolvedData) return null;
   const categoryKey = table.chartSpec.categoryKey;
-  const metricKey = table.chartSpec.metricKey;
+  const metricKey = resolveMetricKeys(table)[0];
+  if (!metricKey) return null;
   const categoryIndex = table.resolvedData.columns.findIndex(
     (column) => String(column ?? '').trim() === categoryKey,
   );
@@ -193,11 +207,12 @@ export const buildChartPayload = (
   if (!table || !table.isChartable || !table.chartSpec) return null;
   const points = buildChartPoints(table);
   if (!points || points.length === 0) return null;
+  const primaryMetric = resolveMetricKeys(table)[0] ?? table.chartSpec.metricKey;
   return {
     kind: 'chart',
     chartType: chart.chartType,
     xLabel: table.chartSpec.categoryKey,
-    yLabel: table.chartSpec.metricKey,
+    yLabel: primaryMetric,
     points,
     sourceLabel: formatChartLabel(chart, table),
   };

@@ -1,0 +1,127 @@
+.compound-insert-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  z-index: 10000;
+}
+
+.compound-insert-modal {
+  width: min(720px, 100%);
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 12px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.2);
+}
+
+.compound-insert-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.compound-insert-header h2 {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.compound-insert-header p {
+  margin: 4px 0 0;
+  color: #64748b;
+  font-size: 0.85rem;
+}
+
+.compound-insert-close {
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 1.2rem;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.compound-insert-layouts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.compound-insert-layout-btn {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: transparent;
+  color: #1f2937;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.compound-insert-layout-btn.is-active {
+  border-color: rgba(15, 23, 42, 0.3);
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.compound-insert-slots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.compound-insert-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: #1f2937;
+}
+
+.compound-insert-slot select {
+  border: 1px solid rgba(15, 23, 42, 0.15);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #ffffff;
+  font-size: 0.85rem;
+  color: #0f172a;
+}
+
+.compound-insert-error {
+  color: #b91c1c;
+  font-size: 0.85rem;
+}
+
+.compound-insert-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.compound-insert-footer button {
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: transparent;
+  color: #0f172a;
+  border-radius: 999px;
+  padding: 8px 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.compound-insert-footer button:last-child {
+  border-color: rgba(15, 23, 42, 0.2);
+}
+
+@media (max-width: 720px) {
+  .compound-insert-slots {
+    grid-template-columns: 1fr;
+  }
+}

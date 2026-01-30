@@ -22,30 +22,43 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import './CanvasSectionRenderer.css';
 import { createPortal } from 'react-dom';
-import { blockRegistry, getBlockRenderer } from './blockRegistry';
+import { getBlockRenderer } from './blockRegistry';
 import type {
   BlockRenderer,
+  BlockRendererOptions,
   BlockType,
   BaseBlock,
   CanvasSection,
   ChartBlock,
+  CompoundBlock,
   DerivedTableBlock,
   InsightBlock,
   TextBlock,
 } from './blockTypes';
+import { DEFAULT_BLOCK_TITLES } from './blockTypes';
 import {
   DEFAULT_AUDIENCE_VARIANT,
   type AudienceVariant,
 } from './audienceVariants';
-import { TextContext } from './textContext';
+import { TextContext, AssertionSelectionPayload } from './textContext';
 import { TextActionHandler } from '../ai/previewTypes';
-import { GripVertical, Trash2, Layers, Download } from 'lucide-react';
+import {
+  GripVertical,
+  Trash2,
+  Layers,
+  Download,
+  Type,
+  BarChart3,
+  Table2,
+  Lightbulb,
+  LayoutGrid,
+} from 'lucide-react';
 const BLOCK_TYPE_OPTIONS: BlockType[] = [
   'text',
-  'spreadsheet',
   'chart',
-  'derived_table',
+  'spreadsheet',
   'insight',
+  'compound',
 ];
 
 const BLOCK_TYPE_LABELS: Record<BlockType, string> = {
@@ -54,14 +67,26 @@ const BLOCK_TYPE_LABELS: Record<BlockType, string> = {
   chart: 'Chart',
   derived_table: 'Derived table',
   insight: 'Insight',
+  compound: 'Comparison',
+};
+
+const BLOCK_TYPE_ICONS: Record<BlockType, React.ReactNode> = {
+  text: <Type size={14} strokeWidth={1.5} />,
+  spreadsheet: <Table2 size={14} strokeWidth={1.5} />,
+  chart: <BarChart3 size={14} strokeWidth={1.5} />,
+  derived_table: <Table2 size={14} strokeWidth={1.5} />,
+  insight: <Lightbulb size={14} strokeWidth={1.5} />,
+  compound: <LayoutGrid size={14} strokeWidth={1.5} />,
 };
 
 interface CanvasSectionRendererProps {
   sections: CanvasSection[];
   onTitleChange?: (sectionId: string, title: string) => void;
-  onRequestAddBlock?: (sectionId: string) => void;
-  activeAddMenuSectionId?: string | null;
+  onRequestAddBlock?: (sectionId: string, index: number) => void;
+  activeAddMenuLocation?: { sectionId: string; index: number } | null;
   onBlockTypeSelect?: (sectionId: string, type: BlockType) => void;
+  onRequestAddSection?: (insertIndex: number) => void;
+  onBlockTitleChange?: (sectionId: string, blockId: string, title: string) => void;
   onDeleteBlock?: (sectionId: string, blockId: string) => void;
   onBlockRequestRegenerate?: (sectionId: string, blockId: string, intent?: string) => void;
   onInsightUpdate?: (
@@ -85,7 +110,12 @@ interface CanvasSectionRendererProps {
   onTextBlockContentChange?: (blockId: string, content: string) => void;
   onTextMarkAssertion?: (
     blockId: string,
-    payload: { nodeId: string },
+    payload: AssertionSelectionPayload,
+  ) => void;
+  onAssertionInspect?: (
+    blockId: string,
+    assertionId: string,
+    mode?: 'view' | 'edit',
   ) => void;
   onBlockPointerDown?: (block: BaseBlock) => void;
   onBlockFocus?: (blockId: string) => void;
@@ -105,6 +135,7 @@ interface CanvasSectionRendererProps {
     sourceBlockId: string,
   ) => void;
   onDerivedTableComputeFingerprint?: (blockId: string | null) => string | null;
+  pendingAssertionNodeId?: string | null;
 }
 
 interface BlockItemProps {
@@ -118,6 +149,7 @@ interface BlockItemProps {
   onTextActionRegister?: (blockId: string, handler: TextActionHandler | null) => void;
   onTextBlockContentChange?: (blockId: string, content: string) => void;
   onBlockPointerDown?: (block: BaseBlock) => void;
+  onBlockTitleChange?: (sectionId: string, blockId: string, title: string) => void;
   onBlockRequestRegenerate?: (sectionId: string, blockId: string, intent?: string) => void;
   onInsightUpdate?: (
     sectionId: string,
@@ -148,6 +180,17 @@ interface BlockItemProps {
     sourceBlockId: string,
   ) => void;
   onRequestNormalizeStructure?: (blockId: string) => void;
+  resolveBlockById?: (blockId: string) => BaseBlock | null;
+  renderEmbeddedBlock?: (
+    block: BaseBlock,
+    options?: { slot?: 'left' | 'right' },
+  ) => JSX.Element;
+  pendingAssertionNodeId?: string | null;
+  onAssertionInspect?: (
+    blockId: string,
+    assertionId: string,
+    mode?: 'view' | 'edit',
+  ) => void;
 }
 
 const BlockItem: React.FC<BlockItemProps> = ({
@@ -161,7 +204,9 @@ const BlockItem: React.FC<BlockItemProps> = ({
   onTextActionRegister,
   onTextBlockContentChange,
   onTextMarkAssertion,
+  onAssertionInspect,
   onBlockPointerDown,
+  onBlockTitleChange,
   onBlockRequestRegenerate,
   onInsightUpdate,
   onChartUpdate,
@@ -172,6 +217,9 @@ const BlockItem: React.FC<BlockItemProps> = ({
   onDerivedTableTitleChange,
   onDerivedTableSourceNavigate,
   onRequestNormalizeStructure,
+  resolveBlockById,
+  renderEmbeddedBlock,
+  pendingAssertionNodeId,
 }) => {
   const {
     attributes,
@@ -183,9 +231,14 @@ const BlockItem: React.FC<BlockItemProps> = ({
   const [isConfirming, setIsConfirming] = useState(false);
   const [confirmationStyle, setConfirmationStyle] = useState<CSSProperties | null>(null);
   const removeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const confirmationRef = useRef<HTMLDivElement | null>(null);
   const portalHostRef = useRef<HTMLElement | null>(null);
   const isTextBlock = block.type === 'text';
   const isSpreadsheetBlock = block.type === 'spreadsheet';
+  const showTitle = block.showTitle === true;
+  const titlePlaceholder = DEFAULT_BLOCK_TITLES[block.type];
+  const rawTitle = block.title ?? '';
+  const displayTitle = rawTitle === titlePlaceholder ? '' : rawTitle;
   const normalizedTextValue = isTextBlock
     ? ((block as TextBlock).content ?? '').replace(/<[^>]+>/g, '')
     : '';
@@ -208,6 +261,21 @@ const BlockItem: React.FC<BlockItemProps> = ({
     }
   }, [isConfirming]);
 
+  useEffect(() => {
+    if (!isConfirming || typeof document === 'undefined') return undefined;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (confirmationRef.current?.contains(target)) return;
+      if (removeButtonRef.current?.contains(target)) return;
+      setIsConfirming(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+    };
+  }, [isConfirming]);
+
 
   const showConfirmation = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -221,7 +289,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
     setIsConfirming(true);
   };
 
-  const wrapperClassName = `canvas-block-shell${focusedBlockId === block.id ? ' is-focused' : ''}`;
+  const wrapperClassName = `canvas-block-shell${focusedBlockId === block.id ? ' is-focused' : ''}${showTitle ? ' has-heading' : ''}`;
   return (
     <div className={wrapperClassName}>
       {showControls ? (
@@ -289,6 +357,24 @@ const BlockItem: React.FC<BlockItemProps> = ({
           </div>
         </div>
       ) : null}
+      {showTitle ? (
+        <div className="canvas-block-heading">
+          <input
+            className="canvas-block-title-input"
+            value={displayTitle}
+            placeholder={titlePlaceholder}
+            onChange={
+              showControls
+                ? (event) =>
+                    onBlockTitleChange?.(sectionId, block.id, event.target.value)
+                : undefined
+            }
+            spellCheck={false}
+            readOnly={!showControls}
+            aria-label={`${BLOCK_TYPE_LABELS[block.type]} title`}
+          />
+        </div>
+      ) : null}
       <div
         ref={setNodeRef}
         style={{
@@ -299,7 +385,6 @@ const BlockItem: React.FC<BlockItemProps> = ({
         data-block-id={block.id}
         onPointerDownCapture={() => onBlockPointerDown?.(block)}
         onFocusCapture={() => onBlockFocusIn?.(block.id)}
-        onMouseLeave={() => setIsConfirming(false)}
         onMouseDown={(e) => {
           e.stopPropagation();
           onRequestFocus(block.id);
@@ -310,10 +395,9 @@ const BlockItem: React.FC<BlockItemProps> = ({
             onTextContextChange,
             onTextActionRegister,
             onTextBlockContentChange,
-            onTextStructureNormalized: (normalizedHtml, receipt) =>
-              onTextStructureNormalized?.(block.id, normalizedHtml, receipt),
             onTextMarkAssertion: (payload) =>
               onTextMarkAssertion?.(block.id, payload),
+            onAssertionInspect,
             onBlockRequestDelete: (blockId) => onDeleteBlock?.(sectionId, blockId),
             onBlockRequestRegenerate: (blockId, intent) =>
               onBlockRequestRegenerate?.(sectionId, blockId, intent),
@@ -328,6 +412,9 @@ const BlockItem: React.FC<BlockItemProps> = ({
             onDerivedTableSourceNavigate: (blockId, sourceBlockId) =>
               onDerivedTableSourceNavigate?.(sectionId, blockId, sourceBlockId),
             onDerivedTableComputeFingerprint,
+            pendingAssertionNodeId,
+            resolveBlockById,
+            renderEmbeddedBlock,
           })}
         </div>
       </div>
@@ -335,7 +422,12 @@ const BlockItem: React.FC<BlockItemProps> = ({
         isConfirming &&
         confirmationStyle &&
         createPortal(
-          <div className="canvas-block-confirmation" style={confirmationStyle} role="alert">
+          <div
+            ref={confirmationRef}
+            className="canvas-block-confirmation"
+            style={confirmationStyle}
+            role="alert"
+          >
             <span>Remove block?</span>
             <button
               type="button"
@@ -363,12 +455,63 @@ const BlockItem: React.FC<BlockItemProps> = ({
   );
 };
 
+interface EmbeddedBlockItemProps {
+  block: BaseBlock;
+  renderer: BlockRenderer;
+  focusedBlockId: string | null;
+  onRequestFocus: (blockId: string) => void;
+  onBlockPointerDown?: (block: BaseBlock) => void;
+  onBlockFocusIn?: (blockId: string) => void;
+  renderOptions?: BlockRendererOptions;
+}
+
+const EmbeddedBlockItem: React.FC<EmbeddedBlockItemProps> = ({
+  block,
+  renderer,
+  focusedBlockId,
+  onRequestFocus,
+  onBlockPointerDown,
+  onBlockFocusIn,
+  renderOptions,
+}) => {
+  return (
+    <div
+      className={`canvas-block${focusedBlockId === block.id ? ' is-focused' : ''}`}
+      data-block-id={block.id}
+      onPointerDownCapture={() => onBlockPointerDown?.(block)}
+      onFocusCapture={() => onBlockFocusIn?.(block.id)}
+      onMouseDown={(event) => {
+        event.stopPropagation();
+        onRequestFocus(block.id);
+      }}
+    >
+      <div className="canvas-block-content">
+        {renderer(block, renderOptions)}
+      </div>
+    </div>
+  );
+};
+
+const collectCompoundChildren = (blocks: BaseBlock[]) => {
+  const childIds = new Set<string>();
+  const childrenByCompound = new Map<string, string[]>();
+  blocks.forEach((block) => {
+    if (block.type !== 'compound') return;
+    const compound = block as CompoundBlock;
+    const ids = compound.childBlockIds ?? [];
+    childrenByCompound.set(compound.id, ids);
+    ids.forEach((id) => childIds.add(id));
+  });
+  return { childIds, childrenByCompound };
+};
+
 export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
   sections,
   onTitleChange,
   onRequestAddBlock,
-  activeAddMenuSectionId,
+  activeAddMenuLocation,
   onBlockTypeSelect,
+  onBlockTitleChange,
   onDeleteBlock,
   onBlockRequestRegenerate,
   onInsightUpdate,
@@ -379,6 +522,7 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
   onTextActionRegister,
   onTextBlockContentChange,
   onTextMarkAssertion,
+  onAssertionInspect,
   onBlockPointerDown,
   onBlockFocus,
   onBlockFocusIn,
@@ -389,6 +533,7 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
   onDerivedTableComputeFingerprint,
   onRequestNormalizeStructure,
   variantMode = DEFAULT_AUDIENCE_VARIANT,
+  onRequestAddSection,
 }) => {
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const sensors = useSensors(
@@ -459,10 +604,17 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
   const projectBlocks = useCallback(
     (blocks: BaseBlock[]) => {
       if (variantMode === 'executive') {
-        return blocks.filter((block) => block.type === 'insight' || block.type === 'chart');
+        return blocks.filter(
+          (block) =>
+            block.type === 'compound' ||
+            block.type === 'insight' ||
+            block.type === 'chart',
+        );
       }
       if (variantMode === 'board') {
-        return blocks.filter((block) => block.type !== 'spreadsheet');
+        return blocks.filter(
+          (block) => block.type === 'compound' || block.type !== 'spreadsheet',
+        );
       }
       return blocks;
     },
@@ -482,15 +634,24 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
         }
       });
 
+      const { childIds, childrenByCompound } = collectCompoundChildren(section.blocks);
+
       if (variantMode !== 'executive') {
+        const visibleBlocks = projectBlocks(section.blocks).filter(
+          (block) => !childIds.has(block.id),
+        );
         return {
           section,
-          blocks: projectBlocks(section.blocks),
+          blocks: visibleBlocks,
           supportingBlocks: [] as DerivedTableBlock[],
+          compoundChildren: childrenByCompound,
+          childIds,
         };
       }
 
       const visibleBlocks = section.blocks.filter((block) => {
+        if (childIds.has(block.id)) return false;
+        if (block.type === 'compound') return true;
         if (block.type === 'insight') return true;
         if (block.type === 'chart') {
           return isExecutiveChartRenderable(block, derivedTableById);
@@ -513,6 +674,8 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
         section,
         blocks: visibleBlocks,
         supportingBlocks,
+        compoundChildren: childrenByCompound,
+        childIds,
       };
     });
 
@@ -528,13 +691,15 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
     variantMode,
   ]);
 
-  const handleDragEnd = (sectionId: string, event: DragEndEvent) => {
+  const handleDragEnd = (
+    sectionId: string,
+    event: DragEndEvent,
+    visibleBlocks: BaseBlock[],
+  ) => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    const section = sections.find((sec) => sec.id === sectionId);
-    if (!section) return;
-    const fromIndex = section.blocks.findIndex((block) => block.id === active.id);
-    const toIndex = section.blocks.findIndex((block) => block.id === over.id);
+    const fromIndex = visibleBlocks.findIndex((block) => block.id === active.id);
+    const toIndex = visibleBlocks.findIndex((block) => block.id === over.id);
     if (fromIndex === -1 || toIndex === -1) return;
     onReorderBlock?.(sectionId, fromIndex, toIndex);
   };
@@ -546,8 +711,30 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
   const handleCanvasPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     if (canvasRef.current?.contains(target) && target.closest('.canvas-block')) return;
+    if (target.closest('.canvas-block-inserter')) return;
+    if (target.closest('.canvas-add-menu')) return;
+    if (target.closest('.canvas-section-add-section-button')) return;
     onCanvasPointerDown?.();
   };
+
+  const renderBlockTypeMenu = (sectionId: string) => (
+    <div className="canvas-add-menu" role="menu">
+      {BLOCK_TYPE_OPTIONS.map((type) => (
+        <button
+          key={type}
+          type="button"
+          className="canvas-add-menu-btn"
+          onClick={() => onBlockTypeSelect?.(sectionId, type)}
+          role="menuitem"
+        >
+          <span className="canvas-add-menu-icon" aria-hidden="true">
+            {BLOCK_TYPE_ICONS[type]}
+          </span>
+          <span className="canvas-add-menu-label">{BLOCK_TYPE_LABELS[type]}</span>
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <div
@@ -555,133 +742,276 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
       className={`canvas-section-list${focusedBlockId ? ' has-focus' : ''}`}
       onPointerDown={handleCanvasPointerDown}
     >
-      {renderSections.map(({ section, blocks, supportingBlocks }) => {
-          return (
-          <section key={section.id} className="canvas-section">
-            <input
-              className="canvas-section-title-input"
-              value={section.title}
-              onChange={
-                showControls
-                  ? (event) => onTitleChange?.(section.id, event.target.value)
-                  : undefined
+      {renderSections.map(({ section, blocks, supportingBlocks, compoundChildren, childIds }, sectionIndex) => {
+          const blockLookup = new Map(
+            section.blocks.map((block) => [block.id, block]),
+          );
+          const resolveBlockById = (blockId: string) =>
+            blockLookup.get(blockId) ?? null;
+          const blockIndexById = new Map(
+            section.blocks.map((block, index) => [block.id, index]),
+          );
+          const insertIndexByBlockId = new Map<string, number>();
+          section.blocks.forEach((block) => {
+            const baseIndex = blockIndexById.get(block.id);
+            if (typeof baseIndex !== 'number') return;
+            if (block.type !== 'compound') {
+              if (!childIds.has(block.id)) {
+                insertIndexByBlockId.set(block.id, baseIndex + 1);
               }
-              aria-label={`Section title ${section.title}`}
-              spellCheck={false}
-              readOnly={!showControls}
-            />
+              return;
+            }
+            const childList = compoundChildren.get(block.id) ?? [];
+            const childIndices = childList
+              .map((id) => blockIndexById.get(id))
+              .filter((value): value is number => typeof value === 'number');
+            const endIndex =
+              childIndices.length > 0
+                ? Math.max(baseIndex, ...childIndices)
+                : baseIndex;
+            insertIndexByBlockId.set(block.id, endIndex + 1);
+          });
 
-            <DndContext
-              sensors={sensors}
-              collisionDetection={closestCorners}
-              onDragEnd={(event) => handleDragEnd(section.id, event)}
-            >
-              <SortableContext
-                items={blocks.map((block) => block.id)}
-                strategy={verticalListSortingStrategy}
+          const renderEmbeddedBlock = (
+            embeddedBlock: BaseBlock,
+            options?: { slot?: 'left' | 'right' },
+          ) => {
+            const renderer = getBlockRenderer(embeddedBlock.type);
+            const isFocused = focusedBlockId === embeddedBlock.id;
+            return (
+              <div
+                className={`qs-block-shell qs-compound-child ${isFocused ? 'is-focused' : ''}`}
+                data-block-id={embeddedBlock.id}
+                data-block-type={embeddedBlock.type}
+                data-slot={options?.slot ?? ''}
               >
-                <div className="canvas-section-block-list">
-                  {blocks.map((block) => {
-                    const renderer = getBlockRenderer(block.type);
-                    const isFocused = focusedBlockId === block.id;
-                    return (
-                      <div
-                        key={block.id}
-                        className={`qs-block-shell ${isFocused ? 'is-focused' : 'is-unfocused'}`}
-                        data-block-id={block.id}
-                        data-block-type={block.type}
-                        data-focused={isFocused ? 'true' : 'false'}
-                      >
-                <BlockItem
-                  block={block}
-                  sectionId={section.id}
+                <EmbeddedBlockItem
+                  block={embeddedBlock}
                   renderer={renderer}
-                  onDeleteBlock={onDeleteBlock}
-                  onBlockRequestRegenerate={onBlockRequestRegenerate}
-                  onInsightUpdate={onInsightUpdate}
-                  onChartUpdate={onChartUpdate}
-                  onSpreadsheetInsertSource={onSpreadsheetInsertSource}
                   focusedBlockId={focusedBlockId}
                   onRequestFocus={handleBlockFocus}
-                  onTextContextChange={onTextContextChange}
-                  onTextActionRegister={onTextActionRegister}
-                  onTextBlockContentChange={onTextBlockContentChange}
-                  onTextMarkAssertion={onTextMarkAssertion}
                   onBlockPointerDown={onBlockPointerDown}
                   onBlockFocusIn={onBlockFocusIn}
-                  showControls={showControls}
-                  onDerivedTableComputeFingerprint={onDerivedTableComputeFingerprint}
-                  onDerivedTableTitleChange={onDerivedTableTitleChange}
-                  onDerivedTableSourceNavigate={onDerivedTableSourceNavigate}
-                  onRequestNormalizeStructure={onRequestNormalizeStructure}
+                  renderOptions={{
+                    onTextContextChange,
+                    onTextActionRegister,
+                    onTextBlockContentChange,
+                    onTextMarkAssertion: (payload) =>
+                      onTextMarkAssertion?.(embeddedBlock.id, payload),
+                    onAssertionInspect,
+                    onBlockRequestRegenerate: (blockId, intent) =>
+                      onBlockRequestRegenerate?.(section.id, blockId, intent),
+                    onInsightUpdate: (blockId, updates) =>
+                      onInsightUpdate?.(section.id, blockId, updates),
+                    onChartUpdate: (blockId, updates) =>
+                      onChartUpdate?.(section.id, blockId, updates),
+                    onSpreadsheetInsertSource: (sourceId) =>
+                      onSpreadsheetInsertSource?.(
+                        section.id,
+                        embeddedBlock.id,
+                        sourceId,
+                      ) ?? null,
+                    onDerivedTableTitleChange: (blockId, title) =>
+                      onDerivedTableTitleChange?.(section.id, blockId, title),
+                    onDerivedTableSourceNavigate: (blockId, sourceBlockId) =>
+                      onDerivedTableSourceNavigate?.(section.id, blockId, sourceBlockId),
+                    onDerivedTableComputeFingerprint,
+                    pendingAssertionNodeId,
+                  }}
                 />
+              </div>
+            );
+          };
+
+          return (
+            <section key={section.id} className="canvas-section">
+              <input
+                className="canvas-section-title-input"
+                value={section.title}
+                onChange={
+                  showControls
+                    ? (event) => onTitleChange?.(section.id, event.target.value)
+                    : undefined
+                }
+                aria-label={`Section title ${section.title}`}
+                spellCheck={false}
+                readOnly={!showControls}
+              />
+
+              <DndContext
+                sensors={sensors}
+                collisionDetection={closestCorners}
+                onDragEnd={(event) => handleDragEnd(section.id, event, blocks)}
+              >
+                <SortableContext
+                  items={blocks.map((block) => block.id)}
+                  strategy={verticalListSortingStrategy}
+                >
+                  <div className="canvas-section-block-list">
+                    {showControls && blocks.length === 0 ? (
+                      <div
+                        className={`canvas-block-inserter canvas-block-inserter--empty${
+                          activeAddMenuLocation?.sectionId === section.id &&
+                          activeAddMenuLocation?.index === 0
+                            ? ' is-active'
+                            : ''
+                        }`}
+                      >
+                        <div className="canvas-block-inserter-line" />
+                        <button
+                          type="button"
+                          className="canvas-block-inserter-trigger"
+                          aria-label="Add block"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onRequestAddBlock?.(section.id, 0);
+                          }}
+                        >
+                          <span className="canvas-block-inserter-dot" aria-hidden="true" />
+                        </button>
+                        {activeAddMenuLocation?.sectionId === section.id &&
+                        activeAddMenuLocation?.index === 0
+                          ? renderBlockTypeMenu(section.id)
+                          : null}
+                      </div>
+                    ) : null}
+                    {blocks.map((block, index) => {
+                      const renderer = getBlockRenderer(block.type);
+                      const compoundChildIds = compoundChildren.get(block.id) ?? [];
+                      const isFocused =
+                        focusedBlockId === block.id ||
+                        (focusedBlockId ? compoundChildIds.includes(focusedBlockId) : false);
+                      const insertIndex =
+                        insertIndexByBlockId.get(block.id) ?? section.blocks.length;
+                      const isAddMenuActive =
+                        activeAddMenuLocation?.sectionId === section.id &&
+                        activeAddMenuLocation?.index === insertIndex;
+                      const isTerminal = index === blocks.length - 1;
+                      return (
+                        <div
+                          key={block.id}
+                          className={`qs-block-shell ${isFocused ? 'is-focused' : 'is-unfocused'}`}
+                          data-block-id={block.id}
+                          data-block-type={block.type}
+                          data-focused={isFocused ? 'true' : 'false'}
+                        >
+                          <BlockItem
+                            block={block}
+                            sectionId={section.id}
+                            renderer={renderer}
+                            onDeleteBlock={onDeleteBlock}
+                            onBlockRequestRegenerate={onBlockRequestRegenerate}
+                            onInsightUpdate={onInsightUpdate}
+                            onChartUpdate={onChartUpdate}
+                            onSpreadsheetInsertSource={onSpreadsheetInsertSource}
+                            focusedBlockId={focusedBlockId}
+                            onRequestFocus={handleBlockFocus}
+                            onTextContextChange={onTextContextChange}
+                            onTextActionRegister={onTextActionRegister}
+                            onTextBlockContentChange={onTextBlockContentChange}
+                            onTextMarkAssertion={onTextMarkAssertion}
+                            onAssertionInspect={onAssertionInspect}
+                            onBlockPointerDown={onBlockPointerDown}
+                            onBlockTitleChange={onBlockTitleChange}
+                            onBlockFocusIn={onBlockFocusIn}
+                            showControls={showControls}
+                            onDerivedTableComputeFingerprint={onDerivedTableComputeFingerprint}
+                            onDerivedTableTitleChange={onDerivedTableTitleChange}
+                            onDerivedTableSourceNavigate={onDerivedTableSourceNavigate}
+                            onRequestNormalizeStructure={onRequestNormalizeStructure}
+                            resolveBlockById={resolveBlockById}
+                            renderEmbeddedBlock={renderEmbeddedBlock}
+                          />
+                          {showControls ? (
+                            <div
+                              className={`canvas-block-inserter${
+                                isAddMenuActive ? ' is-active' : ''
+                              }${isTerminal ? ' is-terminal' : ''}`}
+                            >
+                              <div className="canvas-block-inserter-line" />
+                              <button
+                                type="button"
+                                className="canvas-block-inserter-trigger"
+                                aria-label="Add block"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  onRequestAddBlock?.(section.id, insertIndex);
+                                }}
+                              >
+                                <span className="canvas-block-inserter-dot" aria-hidden="true" />
+                              </button>
+                              {isAddMenuActive ? renderBlockTypeMenu(section.id) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </SortableContext>
+              </DndContext>
+
+              {variantMode === 'executive' && supportingBlocks.length > 0 ? (
+                <div className="canvas-executive-supporting" aria-hidden="true">
+                  {supportingBlocks.map((block) => {
+                    const renderer = getBlockRenderer(block.type);
+                    return (
+                      <div key={block.id} className="canvas-executive-supporting-block">
+                        {renderer(block, {
+                          onTextContextChange,
+                          onTextActionRegister,
+                          onTextBlockContentChange,
+                          onAssertionInspect,
+                          onBlockRequestDelete: (blockId) => onDeleteBlock?.(section.id, blockId),
+                          onBlockRequestRegenerate: (blockId, intent) =>
+                            onBlockRequestRegenerate?.(section.id, blockId, intent),
+                          onInsightUpdate: (blockId, updates) =>
+                            onInsightUpdate?.(section.id, blockId, updates),
+                          onChartUpdate: (blockId, updates) =>
+                            onChartUpdate?.(section.id, blockId, updates),
+                          onDerivedTableTitleChange: (blockId, title) =>
+                            onDerivedTableTitleChange?.(section.id, blockId, title),
+                          onDerivedTableSourceNavigate: (blockId, sourceBlockId) =>
+                            onDerivedTableSourceNavigate?.(
+                              section.id,
+                              blockId,
+                              sourceBlockId,
+                            ),
+                          onDerivedTableComputeFingerprint: onDerivedTableComputeFingerprint,
+                        })}
                       </div>
                     );
                   })}
                 </div>
-              </SortableContext>
-            </DndContext>
+              ) : null}
 
-            {variantMode === 'executive' && supportingBlocks.length > 0 ? (
-              <div className="canvas-executive-supporting" aria-hidden="true">
-                    {supportingBlocks.map((block) => {
-                      const renderer = getBlockRenderer(block.type);
-                      return (
-                        <div key={block.id} className="canvas-executive-supporting-block">
-                          {renderer(block, {
-                            onTextContextChange,
-                            onTextActionRegister,
-                            onTextBlockContentChange,
-                            onBlockRequestDelete: (blockId) => onDeleteBlock?.(section.id, blockId),
-                            onBlockRequestRegenerate: (blockId, intent) =>
-                              onBlockRequestRegenerate?.(section.id, blockId, intent),
-                            onInsightUpdate: (blockId, updates) =>
-                              onInsightUpdate?.(section.id, blockId, updates),
-                            onChartUpdate: (blockId, updates) =>
-                              onChartUpdate?.(section.id, blockId, updates),
-                            onDerivedTableTitleChange: (blockId, title) =>
-                              onDerivedTableTitleChange?.(section.id, blockId, title),
-                            onDerivedTableSourceNavigate: (blockId, sourceBlockId) =>
-                              onDerivedTableSourceNavigate?.(
-                                section.id,
-                                blockId,
-                                sourceBlockId,
-                              ),
-                            onDerivedTableComputeFingerprint: onDerivedTableComputeFingerprint,
-                          })}
-                        </div>
-                      );
-                    })}
-              </div>
-            ) : null}
-
-            {showControls ? (
-              <div className="canvas-section-add-blocks">
-                <button
-                  type="button"
-                  className="canvas-section-add-block-button"
-                  onClick={() => onRequestAddBlock?.(section.id)}
-                >
-                  + Add block
-                </button>
-                {activeAddMenuSectionId === section.id ? (
-                  <div className="canvas-add-menu">
-                    {BLOCK_TYPE_OPTIONS.map((type) => (
-                      <button
-                        key={type}
-                        type="button"
-                        className="canvas-add-menu-btn"
-                        onClick={() => onBlockTypeSelect?.(section.id, type)}
-                      >
-                        {BLOCK_TYPE_LABELS[type]}
-                      </button>
-                    ))}
+              {showControls ? (
+                <div className="canvas-section-boundary">
+                  <div className="canvas-section-divider-row">
+                    <span
+                      className="canvas-section-divider-segment canvas-section-divider-segment--leading"
+                      aria-hidden="true"
+                    />
+                    <button
+                      type="button"
+                      className="canvas-section-add-section-button"
+                      onClick={() => onRequestAddSection?.(sectionIndex + 1)}
+                    >
+                      <span className="canvas-section-add-label canvas-section-add-label--quiet">
+                        Section
+                      </span>
+                      <span className="canvas-section-add-label canvas-section-add-label--loud">
+                        New section
+                      </span>
+                    </button>
+                    <span
+                      className="canvas-section-divider-segment canvas-section-divider-segment--trailing"
+                      aria-hidden="true"
+                    />
                   </div>
-                ) : null}
-              </div>
-            ) : null}
-          </section>
-        );
+                </div>
+              ) : null}
+            </section>
+          );
         })}
     </div>
   );
