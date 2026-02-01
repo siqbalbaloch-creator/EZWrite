@@ -35,6 +35,7 @@ import {
 } from '../../components/ContextActionPalette';
 import type { AssertionSelectionPayload } from '../../canvas/textContext';
 import type { Assertion } from '../../truth/assertions';
+import { pickSentenceByAnchor } from '../../utils/sentenceUtils';
 
 const ColorSwatchIcon: React.FC<{ color?: string | null }> = ({ color }) => (
   <span
@@ -302,13 +303,38 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
     const length = Math.max(selection.to - selection.from, 0);
     console.info('buildSelectionSnapshot', { from: selection.from, to: selection.to, length });
     if (length === 0) return null;
-    const selectedText = editor.state.doc.textBetween(selection.from, selection.to, '\n');
+    const { $from } = selection;
+    let selectedText = '';
+    let fromOffset = selection.from;
+    let toOffset = selection.to;
+    let paragraphDepth = $from.depth;
+    while (paragraphDepth > 0 && $from.node(paragraphDepth).type.name !== 'paragraph') {
+      paragraphDepth -= 1;
+    }
+    if (paragraphDepth > 0) {
+      const paragraphNode = $from.node(paragraphDepth);
+      const paragraphText = paragraphNode.textContent ?? '';
+      const paragraphStart = $from.start(paragraphDepth);
+      const anchorOffset =
+        paragraphDepth === $from.depth
+          ? $from.parentOffset
+          : $from.pos - paragraphStart;
+      const sentence = pickSentenceByAnchor(paragraphText, anchorOffset);
+      if (sentence) {
+        selectedText = sentence.text;
+        fromOffset = paragraphStart + sentence.start;
+        toOffset = paragraphStart + sentence.end;
+      }
+    }
+    if (!selectedText) {
+      selectedText = editor.state.doc.textBetween(selection.from, selection.to, '\n');
+    }
     console.info('selectedText', { selectedText });
     if (!selectedText.trim()) return null;
     const snapshot = {
       textBlockId: blockId,
-      fromOffset: selection.from,
-      toOffset: selection.to,
+      fromOffset,
+      toOffset,
       selectedText,
       anchorNodeId: readParagraphNodeId(),
     };

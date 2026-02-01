@@ -38,6 +38,17 @@ export type AssertionLogicBlock = {
   value: string;
 };
 
+export type AssertionSentenceAnchor = {
+  start: number;
+  end: number;
+  hash: string;
+  text: string;
+  nodeId?: string;
+  mode: 'doc' | 'paragraph';
+};
+
+export type AssertionSentenceStatus = 'ok' | 'needs_review';
+
 export type AssertionOverride = {
   justification: string;
   timestamp: number;
@@ -52,6 +63,8 @@ export interface Assertion {
   anchor: { kind: 'paragraph'; nodeId?: string };
   selectionStart: number;
   selectionEnd: number;
+  sentenceAnchor?: AssertionSentenceAnchor;
+  sentenceStatus?: AssertionSentenceStatus;
   metricId: string;
   metricLabel: string;
   scope: AssertionScope;

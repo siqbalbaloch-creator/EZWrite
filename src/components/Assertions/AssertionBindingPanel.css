@@ -120,6 +120,66 @@
   border-bottom: 1px solid rgba(15, 23, 42, 0.08);
 }
 
+.assertion-binding-panel__review {
+  border-radius: 12px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: #f8fafc;
+  padding: 10px 12px;
+}
+
+.assertion-binding-panel__resolution {
+  border-radius: 12px;
+  border: 1px solid rgba(99, 102, 241, 0.2);
+  background: #f8fafc;
+  padding: 10px 12px;
+}
+
+.assertion-binding-panel__proposal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.assertion-binding-panel__proposal-card {
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.5);
+  background: #ffffff;
+  padding: 8px 10px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.assertion-binding-panel__proposal-card[data-active='true'] {
+  border-color: #0f172a;
+  box-shadow: 0 6px 12px rgba(15, 23, 42, 0.12);
+}
+
+.assertion-binding-panel__proposal-card:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.assertion-binding-panel__proposal-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+}
+
+.assertion-binding-panel__proposal-summary {
+  margin: 0;
+  font-size: 11px;
+  color: #475569;
+}
+
+.assertion-binding-panel__proposal-change {
+  font-size: 11px;
+  color: #1f2937;
+}
+
 .assertion-binding-panel__section-heading {
   display: flex;
   flex-direction: column;
@@ -180,6 +240,13 @@
   font-size: 12px;
   color: #0f172a;
   transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.assertion-binding-panel__select:disabled,
+.assertion-binding-panel__input:disabled {
+  background: #eef2f7;
+  color: #64748b;
+  cursor: not-allowed;
 }
 
 .assertion-binding-panel__select:focus,
@@ -344,6 +411,64 @@
   padding: 8px 10px;
 }
 
+.assertion-binding-panel__warning-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.assertion-binding-panel__warning-action {
+  border: none;
+  background: transparent;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+  white-space: nowrap;
+}
+
+.assertion-binding-panel__warning-action:hover {
+  color: #7c2d12;
+}
+
+.assertion-binding-panel__sentence-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.assertion-binding-panel__sentence-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.assertion-binding-panel__sentence-option {
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid rgba(148, 163, 184, 0.5);
+  background: #f8fafc;
+  color: #334155;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.assertion-binding-panel__sentence-option:hover {
+  background: #ffffff;
+  border-color: rgba(99, 102, 241, 0.45);
+  color: #1e293b;
+}
+
+.assertion-binding-panel__sentence-snippet {
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.4;
+}
+
 .assertion-binding-panel__contradiction {
   border: 1px solid rgba(248, 113, 113, 0.35);
   background: rgba(254, 242, 242, 0.6);
@@ -360,6 +485,65 @@
   background: rgba(254, 249, 195, 0.6);
   border-radius: 12px;
   padding: 12px;
+}
+
+.assertion-binding-panel__narrative {
+  border-radius: 12px;
+  border: 1px solid rgba(59, 130, 246, 0.18);
+  background: #f8fafc;
+  padding: 10px 12px;
+}
+
+.assertion-binding-panel__narrative--prominent {
+  border-color: rgba(59, 130, 246, 0.35);
+  background: #eff6ff;
+}
+
+.assertion-binding-panel__narrative-preview {
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: #ffffff;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: #0f172a;
+}
+
+.assertion-binding-panel__narrative-preview p {
+  margin: 0;
+}
+
+.assertion-binding-panel__narrative-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11px;
+  color: #334155;
+}
+
+.assertion-binding-panel__option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #334155;
+}
+
+.assertion-binding-panel__textarea {
+  width: 100%;
+  min-height: 72px;
+  border-radius: 10px;
+  border: 1px solid #d1d5db;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: #0f172a;
+  background: #ffffff;
+  resize: vertical;
+}
+
+.assertion-binding-panel__textarea:focus {
+  outline: none;
+  border-color: #6366f1;
+  background: #ffffff;
 }
 
 .assertion-binding-panel__hint--minor {

@@ -45,8 +45,7 @@ const buildAssertionDecorations = (doc: ProseMirrorNode, nodes: AssertionDecorat
     if (status === 'CONTRADICTED') {
       attributes.title = 'This statement contradicts the underlying data.'
     } else if (status === 'INSUFFICIENT_DATA') {
-      attributes.title =
-        'Insufficient data to evaluate directional change (requires at least two time-ordered values).'
+      attributes.title = 'Insufficient data to evaluate this assertion yet.'
     } else if (status === 'BOUND' || status === 'OVERRIDDEN') {
       attributes.title = 'This sentence is governed by data.'
     }

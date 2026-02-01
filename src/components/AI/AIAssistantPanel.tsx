@@ -5,6 +5,10 @@ import { type Suggestion } from '../../commandPalette/suggestions/AISuggestionGe
 import { TextPreviewPayload } from '../../ai/previewTypes';
 import type { GuidanceHint } from '../../ai/guidance/guidanceAnalyzer';
 import { useAssertionStore } from '../../stores/assertionStore';
+import {
+  buildAssertionEvaluationKey,
+  buildAssertionScopeKey,
+} from '../../Services/assertionEvaluationRegistry';
 import type { Assertion } from '../../truth/assertions';
 import './AIAssistantPanel.css';
 
@@ -17,7 +21,8 @@ interface AIAssistantPanelProps {
   onPreviewCancel?: () => void;
   assertionFilter?: 'all' | 'flagged';
   onClearAssertionFilter?: () => void;
-  onAssertionSelect?: (assertion: Assertion) => void;
+  onAssertionSelect?: (assertion: Assertion, mode?: 'view' | 'edit') => void;
+  onAssertionRemove?: (assertion: Assertion) => void;
   presentationSuggestion?: {
     isVisible: boolean;
     isPreviewOpen: boolean;
@@ -39,6 +44,7 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
   assertionFilter = 'all',
   onClearAssertionFilter,
   onAssertionSelect,
+  onAssertionRemove,
   presentationSuggestion,
   hasDenseSlides = false,
   previewRevisionKey = '',
@@ -119,12 +125,14 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
   );
   const resolveAssertionStatus = useCallback(
     (assertion: Assertion) => {
-      const evaluation = evaluationResults.get(assertion.id);
+      if (assertion.sentenceStatus === 'needs_review') return 'needs_review';
+      const evaluation = evaluationResults.get(
+        buildAssertionEvaluationKey(assertion.id, buildAssertionScopeKey(assertion)),
+      );
       if (evaluation?.status === 'insufficient_data') return 'insufficient_data';
-      if (evaluation?.status === 'contradicted' || assertion.status === 'CONTRADICTED') {
-        return 'contradicted';
-      }
-      return 'valid';
+      if (evaluation?.status === 'contradicted') return 'contradicted';
+      if (evaluation?.status === 'valid') return 'valid';
+      return assertion.status === 'CONTRADICTED' ? 'contradicted' : 'valid';
     },
     [evaluationResults],
   );
@@ -133,7 +141,11 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
     if (assertionFilter !== 'flagged') return sortedAssertions;
     return sortedAssertions.filter((assertion) => {
       const status = resolveAssertionStatus(assertion);
-      return status === 'contradicted' || status === 'insufficient_data';
+      return (
+        status === 'contradicted' ||
+        status === 'insufficient_data' ||
+        status === 'needs_review'
+      );
     });
   }, [assertionFilter, resolveAssertionStatus, sortedAssertions]);
   const truncateStatement = useCallback((text: string, limit = 88) => {
@@ -142,12 +154,20 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
     return `${safe.slice(0, Math.max(0, limit - 3))}...`;
   }, []);
 
-  const handleAssertionJump = useCallback((assertion: Assertion) => {
+  const handleAssertionJump = useCallback((assertion: Assertion, mode?: 'view' | 'edit') => {
     if (onAssertionSelect) {
-      onAssertionSelect(assertion);
+      onAssertionSelect(assertion, mode);
       return;
     }
     if (typeof document === 'undefined') return;
+    if (mode === 'edit') {
+      window.dispatchEvent(
+        new CustomEvent('assertion-open', {
+          detail: { assertionId: assertion.id, mode: 'edit' },
+        }),
+      );
+      return;
+    }
     const target =
       document.querySelector<HTMLElement>(
         `.qs-block-shell[data-block-id="${assertion.textBlockId}"]`,
@@ -156,13 +176,30 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
         `.canvas-block[data-block-id="${assertion.textBlockId}"]`,
       );
     if (!target) return;
-    target.classList.add('traceability-highlight');
-    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    target.focus({ preventScroll: true });
+    const sentenceTarget =
+      target.querySelector<HTMLElement>(
+        `.paragraph-has-assertion[data-node-id="${assertion.anchor?.nodeId ?? ''}"]`,
+      ) ?? null;
+    const highlightTarget = sentenceTarget ?? target;
+    const highlightClass = sentenceTarget
+      ? 'assertion-sentence-highlight'
+      : 'traceability-highlight';
+    highlightTarget.classList.add(highlightClass);
+    highlightTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (!sentenceTarget) {
+      highlightTarget.focus({ preventScroll: true });
+    }
     window.setTimeout(() => {
-      target.classList.remove('traceability-highlight');
+      highlightTarget.classList.remove(highlightClass);
     }, 1600);
   }, [onAssertionSelect]);
+
+  const handleAssertionRemove = useCallback(
+    (assertion: Assertion) => {
+      onAssertionRemove?.(assertion);
+    },
+    [onAssertionRemove],
+  );
 
   useEffect(() => {
     if (!previewRevisionKey) {
@@ -189,21 +226,21 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
         <div className="ai-panel-heading">
           <span className="ai-panel-glyph" aria-hidden="true" />
           <div>
-            <div className="ai-panel-title">AI Assistant</div>
-            <p className="ai-panel-subtitle">Calm workspace assistance</p>
+            <div className="ai-panel-title">Assertions &amp; Suggestions Panel</div>
+            <p className="ai-panel-subtitle">Review assertions and system suggestions</p>
           </div>
         </div>
         <button
           type="button"
           className="ai-panel-settings"
-          aria-label="Assistant settings"
+          aria-label="Panel settings"
         >
           <Settings size={16} />
         </button>
       </header>
 
       <p className="ai-guidance">
-        Ask questions, explore insights, or use suggestions based on your work.
+        Review assertion status and curated suggestions for this workspace.
       </p>
 
       <div className="ai-panel-body">
@@ -249,7 +286,12 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
             </div>
           </section>
         )}
-        <section className="ai-assertions-section" id="assertions-panel">
+        <section
+          className="ai-assertions-section"
+          id="assertions-panel"
+          tabIndex={-1}
+          aria-label="Assertions panel"
+        >
           <div className="ai-section-heading">
             <span>Assertions</span>
             <span className="ai-section-pill">
@@ -283,30 +325,54 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
                     ? 'Insufficient data'
                     : statusKey === 'contradicted'
                       ? 'Contradicted'
+                      : statusKey === 'needs_review'
+                        ? 'Needs review'
                       : 'Valid';
+                const statement =
+                  assertion.statement?.trim() || 'Assertion sentence unavailable';
                 return (
-                <button
-                  key={assertion.id}
-                  type="button"
-                  className="ai-assertion-item"
-                  onClick={() => handleAssertionJump(assertion)}
-                >
-                  <div className="ai-assertion-row">
-                    <span className="ai-assertion-text">
-                      {truncateStatement(
-                        assertion.statement?.trim() ||
-                          'Assertion sentence unavailable',
-                      )}
-                    </span>
-                    <span className={`ai-assertion-status ai-assertion-status--${statusKey}`}>
-                      {statusLabel}
-                    </span>
+                  <div
+                    key={assertion.id}
+                    className={`ai-assertion-item ${
+                      statusKey !== 'valid' ? 'ai-assertion-item--flagged' : ''
+                    }`}
+                  >
+                    <div className="ai-assertion-content">
+                      <button
+                        type="button"
+                        className="ai-assertion-main"
+                        onClick={() => handleAssertionJump(assertion)}
+                        title={statement}
+                      >
+                        <span className="ai-assertion-text">
+                          {truncateStatement(statement)}
+                        </span>
+                      </button>
+                      <span className="ai-assertion-meta">
+                        {assertion.metricLabel || 'Metric'} &middot;{' '}
+                        {assertionTypeLabel[assertion.type] ?? 'Assertion'} &middot;{' '}
+                        <span className={`ai-assertion-meta-status ai-assertion-meta-status--${statusKey}`}>
+                          {statusLabel}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="ai-assertion-actions">
+                      <button
+                        type="button"
+                        className="ai-assertion-edit"
+                        onClick={() => handleAssertionJump(assertion, 'edit')}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="ai-assertion-remove"
+                        onClick={() => handleAssertionRemove(assertion)}
+                      >
+                        Remove
+                      </button>
+                    </div>
                   </div>
-                  <span className="ai-assertion-meta">
-                    {assertion.metricLabel || 'Metric'} |{' '}
-                    {assertionTypeLabel[assertion.type] ?? 'Assertion'}
-                  </span>
-                </button>
                 );
               })}
             </div>

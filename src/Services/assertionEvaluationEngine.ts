@@ -14,6 +14,7 @@ import type {
 import type { TableData } from '../models/dataStore';
 import type { DerivedTableBlock } from '../canvas/blockTypes';
 import type { AssertionEvaluationResult } from './assertionEvaluationRegistry';
+import { buildAssertionScopeKey } from './assertionEvaluationRegistry';
 import { toA1Notation } from '../models/dataStore';
 
 type EvaluationContext = {
@@ -99,13 +100,48 @@ const STOP_WORDS = new Set([
   'decline',
 ]);
 
-type CategoryColumn = { id?: string; name: string; key: string };
+/*
+Assertion Stress Test (manual, deterministic)
 
-type EntityMatch = {
-  columnKey: string;
-  columnName: string;
-  value: string;
-};
+Dataset (spreadsheet block):
+Columns: Product | Q1 | Q2 | Q3 | Q4
+Rows:
+Apple | 100 | 120 | 140 | 160
+Mango | 90 | 70 | 60 | 50
+Saib  | 30 | 30 | 30 | 30
+
+Derived table (optional, to test derived source):
+- Build a derived table that mirrors the spreadsheet and keeps Q1-Q4 as a wide projection.
+
+Narrative sentences (single text block, separate sentences):
+1) "Apple revenue increased over the year."
+2) "Mango revenue decreased over the year."
+3) "Saib revenue stayed flat over the year."
+
+Manual steps:
+0) Insert a Spreadsheet block, paste the dataset above, and (optional) create a Derived Table block.
+   Insert a Text block with the three sentences above (each sentence ends with a period).
+1) Mark sentence 1 as Assertion. Bind:
+   - Type: Directional
+   - Measure: Revenue (from spreadsheet or derived table)
+   - Interpretation: Start to end
+   - Scope: Apple (confirm in Intent Assist or select in Segment)
+2) Mark sentence 2 as Assertion. Bind:
+   - Type: Directional
+   - Measure: Revenue
+   - Interpretation: Start to end
+   - Scope: Mango
+3) Verify integrity banner count reflects 0 contradictions and list shows both as Valid.
+4) Create a contradiction: edit spreadsheet Mango Q4 from 50 to 110.
+5) Verify:
+   - Banner count increases to 1 and says "requires review".
+   - "Review assertions" filters the list to the contradicted item only.
+   - Clicking the contradicted item opens binding panel in edit mode.
+   - Changing Direction to "increase" clears the contradiction immediately (before Save).
+6) Confirm save and ensure status returns to Valid and banner clears.
+*/
+
+type CategoryColumn = { id?: string; name: string; key: string };
 
 const parseNumericValue = (value: unknown): number | null => {
   if (typeof value === 'number') {
@@ -175,94 +211,10 @@ const extractEntityCandidates = (statement: string) => {
   return Array.from(candidates);
 };
 
-const collectCategoryMatches = (
-  statement: string,
-  categoryColumns: CategoryColumn[],
-  records: RecordEntry[],
-) => {
-  const normalizedStatement = normalizeText(statement);
-  const candidates = extractEntityCandidates(statement);
-  const matches: EntityMatch[] = [];
-  const valuesByColumn = new Map<string, Set<string>>();
-  records.forEach((record) => {
-    categoryColumns.forEach((column) => {
-      const value = record.categories[column.key];
-      if (!value) return;
-      const list = valuesByColumn.get(column.key) ?? new Set<string>();
-      list.add(value);
-      valuesByColumn.set(column.key, list);
-    });
-  });
-  categoryColumns.forEach((column) => {
-    const values = valuesByColumn.get(column.key);
-    if (!values) return;
-    values.forEach((value) => {
-      const normalizedValue = normalizeText(value);
-      if (!normalizedValue) return;
-      if (normalizedStatement.includes(normalizedValue)) {
-        matches.push({ columnKey: column.key, columnName: column.name, value });
-      }
-    });
-  });
-  const unique = new Map<string, EntityMatch>();
-  matches.forEach((matchItem) => {
-    const key = `${matchItem.columnKey}:${normalizeText(matchItem.value)}`;
-    if (!unique.has(key)) {
-      unique.set(key, matchItem);
-    }
-  });
-  const sorted = Array.from(unique.values()).sort((a, b) => {
-    const nameCompare = a.columnName.localeCompare(b.columnName);
-    if (nameCompare !== 0) return nameCompare;
-    return a.value.localeCompare(b.value);
-  });
-  return {
-    matches: sorted,
-    hasCandidates: candidates.length > 0,
-  };
-};
+export const extractStatementEntities = (statement: string) =>
+  extractEntityCandidates(statement);
 
-const buildEntityLabel = (match: EntityMatch) => `${match.columnName}: ${match.value}`;
-
-const prefixEvaluation = (
-  evaluation: Omit<AssertionEvaluationResult, 'assertionId' | 'evaluatedAt'>,
-  label?: string,
-) => {
-  if (!label) return evaluation;
-  const prefix = `${label}: `;
-  return {
-    ...evaluation,
-    expected: `${prefix}${evaluation.expected}`,
-    actual: `${prefix}${evaluation.actual}`,
-    explanation: `${prefix}${evaluation.explanation}`,
-  };
-};
-
-const combineEvaluations = (
-  evaluations: Omit<AssertionEvaluationResult, 'assertionId' | 'evaluatedAt'>[],
-) => {
-  if (evaluations.length === 1) return evaluations[0];
-  const hasContradicted = evaluations.some((entry) => entry.status === 'contradicted');
-  const hasInsufficient = evaluations.some((entry) => entry.status === 'insufficient_data');
-  const status = hasContradicted
-    ? 'contradicted'
-    : hasInsufficient
-      ? 'insufficient_data'
-      : 'valid';
-  return {
-    status,
-    expected: evaluations.map((entry) => entry.expected).join(' | '),
-    actual: evaluations.map((entry) => entry.actual).join(' | '),
-    explanation: evaluations.map((entry) => entry.explanation).join(' | '),
-  };
-};
-
-const filterRecordsByCategory = (records: RecordEntry[], match: EntityMatch) => {
-  const target = normalizeText(match.value);
-  return records.filter(
-    (record) => normalizeText(record.categories[match.columnKey]) === target,
-  );
-};
+// (intentionally removed entity auto-scoping helpers; assertions evaluate only within explicit scope)
 
 const buildScopeLabel = (segment?: SegmentOption | null, timeRange?: TimeRangeOption | null) => {
   const pieces = [];
@@ -891,73 +843,6 @@ const evaluateRank = (
   };
 };
 
-const evaluateRankByCategory = (
-  polarity: RankPolarity,
-  rankValue: number,
-  records: RecordEntry[],
-  match: EntityMatch,
-  scopeLabel: string,
-): Omit<AssertionEvaluationResult, 'assertionId' | 'evaluatedAt'> => {
-  const expected = `${polarity === 'top' ? 'Top' : 'Bottom'} ${rankValue}${scopeLabel}`;
-  const grouped = new Map<string, RecordEntry[]>();
-  records.forEach((record) => {
-    const raw = record.categories[match.columnKey];
-    if (!raw) return;
-    const key = normalizeText(raw);
-    if (!key) return;
-    const list = grouped.get(key) ?? [];
-    list.push(record);
-    grouped.set(key, list);
-  });
-  if (!grouped.size) {
-    return {
-      status: 'valid',
-      expected,
-      actual: 'Insufficient data to evaluate.',
-      explanation: 'No category data available to compute ranks.',
-    };
-  }
-  const entries = Array.from(grouped.entries()).map(([key, list]) => {
-    const latest = selectLatestRecord(list) ?? list[list.length - 1];
-    return { key, value: latest.metric };
-  });
-  entries.sort((a, b) => b.value - a.value);
-  const targetKey = normalizeText(match.value);
-  const targetIndex = entries.findIndex((entry) => entry.key === targetKey);
-  if (targetIndex === -1) {
-    return {
-      status: 'valid',
-      expected,
-      actual: 'Insufficient data to evaluate.',
-      explanation: 'Selected category not found in data.',
-    };
-  }
-  const rank = targetIndex + 1;
-  const total = entries.length;
-  const actual = `Observed rank: ${rank} of ${total} (${match.value})`;
-  const passes =
-    polarity === 'top'
-      ? rank <= rankValue
-      : rank > total - rankValue;
-  if (passes) {
-    return {
-      status: 'valid',
-      expected,
-      actual,
-      explanation: 'Rank assertion matches observed position.',
-    };
-  }
-  const explanation = `Expected ${match.value} to rank in the ${
-    polarity === 'top' ? 'top' : 'bottom'
-  } ${rankValue}, but it ranked ${rank} of ${total}.`;
-  return {
-    status: 'contradicted',
-    expected,
-    actual,
-    explanation,
-  };
-};
-
 const evaluateAssertion = (
   assertion: Assertion,
   metricsById: Map<string, MetricOption>,
@@ -968,11 +853,13 @@ const evaluateAssertion = (
   getDerivedTable: (blockId: string) => DerivedTableBlock | null,
 ) => {
   if (assertion.status === 'UNBOUND' || assertion.status === 'OVERRIDDEN') return null;
+  const scopeKey = buildAssertionScopeKey(assertion);
   const measure = measuresById.get(assertion.metricId);
   const metricSource = measure ? null : resolveMetricSource(assertion, metricsById);
   if (!measure && !metricSource) {
     return {
       assertionId: assertion.id,
+      scopeKey,
       status: 'valid',
       expected: 'Metric source unavailable.',
       actual: 'Metric source unavailable.',
@@ -998,6 +885,7 @@ const evaluateAssertion = (
       if (!table) {
         return {
           assertionId: assertion.id,
+          scopeKey,
           status: 'valid',
           expected: 'Spreadsheet source unavailable.',
           actual: 'Spreadsheet source unavailable.',
@@ -1025,6 +913,7 @@ const evaluateAssertion = (
         if (!metricColumnId) {
           return {
             assertionId: assertion.id,
+            scopeKey,
             status: 'valid',
             expected: 'Metric column unavailable.',
             actual: 'Metric column unavailable.',
@@ -1048,6 +937,7 @@ const evaluateAssertion = (
       if (!block) {
         return {
           assertionId: assertion.id,
+          scopeKey,
           status: 'valid',
           expected: 'Derived table unavailable.',
           actual: 'Derived table unavailable.',
@@ -1094,6 +984,7 @@ const evaluateAssertion = (
     if (!table) {
       return {
         assertionId: assertion.id,
+        scopeKey,
         status: 'valid',
         expected: 'Spreadsheet source unavailable.',
         actual: 'Spreadsheet source unavailable.',
@@ -1110,6 +1001,7 @@ const evaluateAssertion = (
     if (!metricColumnId) {
       return {
         assertionId: assertion.id,
+        scopeKey,
         status: 'valid',
         expected: 'Metric column unavailable.',
         actual: 'Metric column unavailable.',
@@ -1135,6 +1027,7 @@ const evaluateAssertion = (
     if (!block) {
       return {
         assertionId: assertion.id,
+        scopeKey,
         status: 'valid',
         expected: 'Derived table unavailable.',
         actual: 'Derived table unavailable.',
@@ -1166,22 +1059,14 @@ const evaluateAssertion = (
   }
 
   const scopedRecords = applyScopeFilters(records, segment, timeRange);
-  const timeScopedRecords = applyScopeFilters(records, null, timeRange);
-  const shouldCheckEntities = !segment?.value && categoryColumns.length > 0;
-  const entityContext = shouldCheckEntities
-    ? collectCategoryMatches(assertion.statement, categoryColumns, records)
-    : { matches: [], hasCandidates: false };
-
-  if (shouldCheckEntities && entityContext.matches.length === 0 && entityContext.hasCandidates) {
-    const categoryNames = categoryColumns.map((column) => column.name).join(', ');
+  if (!scopedRecords.length) {
     return {
       assertionId: assertion.id,
-      status: 'contradicted',
-      expected: 'Entity scope required.',
-      actual: 'No matching entity found in data.',
-      explanation: categoryNames
-        ? `Unable to scope assertion to an entity in categorical columns: ${categoryNames}.`
-        : 'Unable to scope assertion to an entity in categorical data.',
+      scopeKey,
+      status: 'insufficient_data',
+      expected: `No data available${scopeLabel}.`,
+      actual: `No data available${scopeLabel}.`,
+      explanation: 'No records match the assertion scope.',
       evaluatedAt: Date.now(),
     };
   }
@@ -1189,26 +1074,6 @@ const evaluateAssertion = (
   if (assertion.type === 'directional') {
     const polarity = assertion.polarity as DirectionalPolarity | undefined;
     if (!polarity) return null;
-    if (shouldCheckEntities && entityContext.matches.length > 0) {
-      const evaluations = entityContext.matches.map((match) =>
-        prefixEvaluation(
-          evaluateDirectional(
-            polarity,
-            filterRecordsByCategory(timeScopedRecords, match),
-            scopeLabel,
-            timeLabel,
-            assertion.interpretation?.id,
-          ),
-          buildEntityLabel(match),
-        ),
-      );
-      const evaluation = combineEvaluations(evaluations);
-      return {
-        assertionId: assertion.id,
-        evaluatedAt: Date.now(),
-        ...evaluation,
-      };
-    }
     const evaluation = evaluateDirectional(
       polarity,
       scopedRecords,
@@ -1218,6 +1083,7 @@ const evaluateAssertion = (
     );
     return {
       assertionId: assertion.id,
+      scopeKey,
       evaluatedAt: Date.now(),
       ...evaluation,
     };
@@ -1225,26 +1091,6 @@ const evaluateAssertion = (
   if (assertion.type === 'threshold') {
     const polarity = assertion.polarity as ThresholdPolarity | undefined;
     if (!polarity || !Number.isFinite(assertion.thresholdValue)) return null;
-    if (shouldCheckEntities && entityContext.matches.length > 0) {
-      const evaluations = entityContext.matches.map((match) =>
-        prefixEvaluation(
-          evaluateThreshold(
-            polarity,
-            assertion.thresholdValue ?? 0,
-            filterRecordsByCategory(timeScopedRecords, match),
-            scopeLabel,
-            timeLabel,
-          ),
-          buildEntityLabel(match),
-        ),
-      );
-      const evaluation = combineEvaluations(evaluations);
-      return {
-        assertionId: assertion.id,
-        evaluatedAt: Date.now(),
-        ...evaluation,
-      };
-    }
     const evaluation = evaluateThreshold(
       polarity,
       assertion.thresholdValue ?? 0,
@@ -1254,6 +1100,7 @@ const evaluateAssertion = (
     );
     return {
       assertionId: assertion.id,
+      scopeKey,
       evaluatedAt: Date.now(),
       ...evaluation,
     };
@@ -1261,35 +1108,16 @@ const evaluateAssertion = (
   if (assertion.type === 'rank') {
     const polarity = assertion.polarity as RankPolarity | undefined;
     if (!polarity || !Number.isFinite(assertion.rankValue)) return null;
-    if (shouldCheckEntities && entityContext.matches.length > 0) {
-      const evaluations = entityContext.matches.map((match) =>
-        prefixEvaluation(
-          evaluateRankByCategory(
-            polarity,
-            assertion.rankValue ?? 0,
-            timeScopedRecords,
-            match,
-            scopeLabel,
-          ),
-          buildEntityLabel(match),
-        ),
-      );
-      const evaluation = combineEvaluations(evaluations);
-      return {
-        assertionId: assertion.id,
-        evaluatedAt: Date.now(),
-        ...evaluation,
-      };
-    }
     const evaluation = evaluateRank(
       polarity,
       assertion.rankValue ?? 0,
-      timeScopedRecords,
+      scopedRecords,
       segment ?? null,
       scopeLabel,
     );
     return {
       assertionId: assertion.id,
+      scopeKey,
       evaluatedAt: Date.now(),
       ...evaluation,
     };
@@ -1451,11 +1279,6 @@ export const previewDirectionalInterpretation = (input: {
   }
 
   const scopedRecords = applyScopeFilters(records, segment, timeRange);
-  const timeScopedRecords = applyScopeFilters(records, null, timeRange);
-  const shouldCheckEntities = !segment?.value && categoryColumns.length > 0;
-  const entityContext = shouldCheckEntities
-    ? collectCategoryMatches(input.statement, categoryColumns, records)
-    : { matches: [], hasCandidates: false };
 
   const buildPreview = (recordsForPreview: RecordEntry[], label?: string) => {
     const observation = buildDirectionalObservation(
@@ -1469,25 +1292,13 @@ export const previewDirectionalInterpretation = (input: {
     return formatDirectionalSummary(subject, input.polarity, observation);
   };
 
-  if (shouldCheckEntities && entityContext.matches.length > 0) {
-    const summaries = entityContext.matches
-      .map((match) =>
-        buildPreview(filterRecordsByCategory(timeScopedRecords, match), match.value),
-      )
-      .filter(Boolean) as string[];
-    if (!summaries.length) {
-      return {
-        status: 'insufficient_data',
-        summary: 'Insufficient data to preview.',
-        detail: 'Need at least two time points to evaluate this interpretation.',
-      };
-    }
+  if (!scopedRecords.length) {
     return {
-      status: 'ready',
-      summary: summaries.join(' | '),
+      status: 'insufficient_data',
+      summary: 'No data available for the selected scope.',
+      detail: 'No records match the selected scope.',
     };
   }
-
   const summary = buildPreview(scopedRecords);
   if (!summary) {
     return {

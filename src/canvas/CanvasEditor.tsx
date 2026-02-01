@@ -75,6 +75,7 @@ import type { NormalizationResult } from '../utils/textStructureNormalizer';
 import type {
   Assertion,
   AssertionType,
+  AssertionSentenceAnchor,
   DirectionalPolarity,
   DirectionalInterpretation,
   ThresholdPolarity,
@@ -85,6 +86,7 @@ import {
   AssertionSelectionPayload,
   AssertionDraft,
 } from './textContext';
+import { pickSentenceByAnchor, hashSentence } from '../utils/sentenceUtils';
 import { TextActionHandler, TextPreviewPayload } from '../ai/previewTypes';
 import TextStructureNormalizationModal from '../components/Editor/TextStructureNormalizationModal';
 import { AssertionBindingPanel, type AssertionBindingPayload } from '../components/Assertions/AssertionBindingPanel';
@@ -101,6 +103,7 @@ import { evaluateAssertions, previewDirectionalInterpretation } from '../Service
 import {
   getAssertionEvaluationResult,
   setAssertionEvaluationResults,
+  buildAssertionScopeKey,
 } from '../Services/assertionEvaluationRegistry';
 import {
   getCanvasGuidance,
@@ -988,6 +991,7 @@ type CanvasAction =
   | { type: 'UPDATE_BLOCK'; sectionId: string; blockId: string; block: BaseBlock }
   | { type: 'MARK_DERIVED_TABLES_STALE_BY_ID'; blocks: { sectionId: string; blockId: string }[] }
   | { type: 'ADD_BLOCK_ASSERTION'; sectionId: string; blockId: string; assertionId: string }
+  | { type: 'REMOVE_BLOCK_ASSERTION'; sectionId: string; blockId: string; assertionId: string }
   | { type: 'SET_SECTIONS'; sections: CanvasSection[] }
   | { type: 'UNDO' }
   | { type: 'REDO' };
@@ -1133,6 +1137,28 @@ const canvasReducer = (
               return {
                 ...textBlock,
                 assertionIds: [...(textBlock.assertionIds ?? []), action.assertionId],
+              };
+            }),
+          };
+        }),
+      });
+    }
+    case 'REMOVE_BLOCK_ASSERTION': {
+      return pushPresent(state, {
+        sections: state.present.sections.map((section) => {
+          if (section.id !== action.sectionId) return section;
+          return {
+            ...section,
+            blocks: section.blocks.map((block) => {
+              if (block.id !== action.blockId || block.type !== 'text') {
+                return block;
+              }
+              const textBlock = block as TextBlock;
+              return {
+                ...textBlock,
+                assertionIds: (textBlock.assertionIds ?? []).filter(
+                  (id) => id !== action.assertionId,
+                ),
               };
             }),
           };
@@ -1391,6 +1417,11 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const [assertionDraft, setAssertionDraft] = useState<AssertionDraft | null>(null);
   const [activeAssertionId, setActiveAssertionId] = useState<string | null>(null);
   const [isAssertionEditing, setIsAssertionEditing] = useState(false);
+  const [sentenceRebindWarning, setSentenceRebindWarning] = useState<{
+    assertionId?: string;
+    blockId: string;
+    nodeId?: string | null;
+  } | null>(null);
   const [activeContextOwner, setActiveContextOwner] = useState<'text' | 'spreadsheet' | null>(null);
   const [previewPayload, setPreviewPayload] = useState<TextPreviewPayload | null>(null);
   const [aggregateHandler, setAggregateHandler] = useState<
@@ -1448,6 +1479,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   }, [canvasState.sections]);
   const assertions = useAssertionStore((state) => state.assertions);
   const addAssertion = useAssertionStore((state) => state.addAssertion);
+  const removeAssertion = useAssertionStore((state) => state.removeAssertion);
   const updateAssertion = useAssertionStore((state) => state.updateAssertion);
   const setEvaluationResults = useAssertionStore((state) => state.setEvaluationResults);
   const recomputeContradictions = useAssertionStore((state) => state.recomputeContradictions);
@@ -1459,14 +1491,32 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     [activeAssertionId, assertions],
   );
   const activeAssertionEvaluation = activeAssertion
-    ? getAssertionEvaluationResult(activeAssertion.id)
+    ? getAssertionEvaluationResult(activeAssertion.id, buildAssertionScopeKey(activeAssertion))
     : null;
+  const activeSentenceWarning = useMemo(() => {
+    if (sentenceRebindWarning) return sentenceRebindWarning;
+    if (activeAssertion?.sentenceStatus === 'needs_review') {
+      return {
+        assertionId: activeAssertion.id,
+        blockId: activeAssertion.textBlockId,
+        nodeId: activeAssertion.anchor.nodeId ?? null,
+      };
+    }
+    return null;
+  }, [activeAssertion, sentenceRebindWarning]);
 
   useEffect(() => {
-    if (activeAssertion?.status === 'CONTRADICTED') {
+    if (
+      activeAssertion?.status === 'CONTRADICTED' ||
+      activeAssertion?.sentenceStatus === 'needs_review'
+    ) {
       setIsAssertionEditing(true);
     }
-  }, [activeAssertion?.status]);
+  }, [activeAssertion?.sentenceStatus, activeAssertion?.status]);
+
+  useEffect(() => {
+    setSentenceRebindWarning(null);
+  }, [activeAssertionId, assertionDraft?.textBlockId]);
 
   const handleBrowseDataDrop = useCallback(() => {
     dataDropInputRef.current?.click();
@@ -2140,6 +2190,18 @@ const resolveAssertionPayload = (
       record.anchorNodeId ?? record.nodeId ?? '',
     );
     if (fromOffset !== null && toOffset !== null && selectedText.trim()) {
+      const normalizedSentence = pickSentenceByAnchor(selectedText, 0);
+      if (normalizedSentence) {
+        const normalizedFrom = fromOffset + normalizedSentence.start;
+        const normalizedTo = fromOffset + normalizedSentence.end;
+        return {
+          textBlockId: blockId,
+          fromOffset: normalizedFrom,
+          toOffset: normalizedTo,
+          selectedText: normalizedSentence.text,
+          anchorNodeId: anchorNodeId || null,
+        };
+      }
       return {
         textBlockId: blockId,
         fromOffset,
@@ -2156,6 +2218,16 @@ const resolveAssertionPayload = (
     context.selectionLength > 0 &&
     context.selectedText?.trim()
   ) {
+    const normalizedSentence = pickSentenceByAnchor(context.selectedText, 0);
+    if (normalizedSentence) {
+      return {
+        textBlockId: blockId,
+        fromOffset: context.selectionStart + normalizedSentence.start,
+        toOffset: context.selectionStart + normalizedSentence.end,
+        selectedText: normalizedSentence.text,
+        anchorNodeId: null,
+      };
+    }
     return {
       textBlockId: blockId,
       fromOffset: context.selectionStart,
@@ -2206,11 +2278,51 @@ const resolveAssertionPayload = (
     [showAssertionError, textContext],
   );
 
+  const runAssertionEvaluations = useCallback(() => {
+    if (!assertions.length) {
+      setAssertionEvaluationResults([]);
+      setEvaluationResults([]);
+      recomputeContradictions();
+      return;
+    }
+    const results = evaluateAssertions({
+      assertions,
+      metrics: assertionSources.metrics,
+      measures: assertionSources.measures,
+      timeRanges: assertionSources.timeRanges,
+      segments: assertionSources.segments,
+      getTable,
+      getDerivedTable: (blockId: string) => derivedTablesById.get(blockId) ?? null,
+    });
+    setAssertionEvaluationResults(results);
+    setEvaluationResults(results);
+    recomputeContradictions();
+  }, [
+    assertions,
+    assertionSources.metrics,
+    assertionSources.measures,
+    assertionSources.segments,
+    assertionSources.timeRanges,
+    derivedTablesById,
+    getTable,
+    recomputeContradictions,
+    setEvaluationResults,
+  ]);
+
   const handleAssertionPanelCancel = useCallback(() => {
     setAssertionDraft(null);
     setActiveAssertionId(null);
     setIsAssertionEditing(false);
-  }, []);
+    setSentenceRebindWarning(null);
+    runAssertionEvaluations();
+  }, [runAssertionEvaluations, setSentenceRebindWarning]);
+
+  const handleAssertionDraftUpdate = useCallback(
+    (update: Partial<AssertionDraft>) => {
+      setAssertionDraft((prev) => (prev ? { ...prev, ...update } : prev));
+    },
+    [],
+  );
 
   const previewDirectionalAssertion = useCallback(
     (payload: {
@@ -2253,6 +2365,7 @@ const resolveAssertionPayload = (
       projection?: Assertion['projection'];
       statement: string;
       logicBlocks?: Assertion['logicBlocks'];
+      assertionId?: string | null;
     }) => {
       if (!payload.type || !payload.statement?.trim()) return null;
       const metricSource = payload.type === 'directional' ? payload.measure : payload.metric;
@@ -2261,7 +2374,7 @@ const resolveAssertionPayload = (
       payload.timeRange?.sourceTableIds?.forEach((id) => tableIds.add(id));
       payload.segment?.sourceTableIds?.forEach((id) => tableIds.add(id));
       const draftAssertion: Assertion = {
-        id: `assertion-preview-${Date.now()}`,
+        id: payload.assertionId ?? `assertion-preview-${Date.now()}`,
         type: payload.type,
         textBlockId: assertionDraft?.textBlockId ?? activeAssertion?.textBlockId ?? 'unknown',
         statement: payload.statement,
@@ -2319,6 +2432,162 @@ const resolveAssertionPayload = (
     ],
   );
 
+  const buildSentenceAnchor = useCallback(
+    (input: {
+      start: number;
+      end: number;
+      text: string;
+      nodeId?: string | null;
+      mode?: 'doc' | 'paragraph';
+    }): AssertionSentenceAnchor | null => {
+      const trimmed = input.text.trim();
+      if (!trimmed) return null;
+      return {
+        start: input.start,
+        end: input.end,
+        hash: hashSentence(trimmed),
+        text: trimmed,
+        nodeId: input.nodeId ?? undefined,
+        mode: input.mode ?? 'doc',
+      };
+    },
+    [],
+  );
+
+  const sanitizeReplacementText = useCallback((proposed: string, original: string) => {
+    const originalTrimmed = original.trim();
+    const proposedTrimmed = proposed.trim();
+    if (!proposedTrimmed) return '';
+    const hasWrappedQuotes =
+      (originalTrimmed.startsWith('"') && originalTrimmed.endsWith('"')) ||
+      (originalTrimmed.startsWith("'") && originalTrimmed.endsWith("'"));
+    const quoteChar = hasWrappedQuotes ? originalTrimmed[0] : '';
+    let cleaned = proposedTrimmed;
+    if (
+      (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'"))
+    ) {
+      cleaned = cleaned.slice(1, -1);
+    }
+    cleaned = cleaned.trim();
+    if (!/[!?]$/.test(cleaned)) {
+      cleaned = cleaned.replace(/\.+$/g, '.');
+      cleaned = cleaned.replace(/([A-Za-z])\.\1\.$/, '$1.');
+      cleaned = cleaned.replace(/\.([^\w"']+)$/g, '.');
+      cleaned = cleaned.replace(/\.(?:\s*\.)+$/g, '.');
+    }
+    if (quoteChar) {
+      return `${quoteChar}${cleaned}${quoteChar}`;
+    }
+    return cleaned;
+  }, []);
+
+  const applyNarrativeUpdateToCanvas = useCallback(
+    (payload: {
+      blockId: string;
+      selectionStart: number;
+      selectionEnd: number;
+      anchorNodeId?: string | null;
+      originalText: string;
+      nextText: string;
+      sentenceAnchor?: AssertionSentenceAnchor | null;
+    }) => {
+      const rawNextText = payload.nextText.trim();
+      if (!rawNextText) return { status: 'needs_rebind' as const };
+      const handler = textActionHandlers.current.get(payload.blockId);
+      if (!handler) return { status: 'needs_rebind' as const };
+      const resolvedRange =
+        handler.resolveTextRange?.({
+          selectionStart: payload.selectionStart,
+          selectionEnd: payload.selectionEnd,
+          originalText: payload.originalText,
+          anchorNodeId: payload.anchorNodeId ?? null,
+          sentenceRange: payload.sentenceAnchor
+            ? { start: payload.sentenceAnchor.start, end: payload.sentenceAnchor.end }
+            : null,
+          sentenceRangeMode: payload.sentenceAnchor?.mode ?? 'doc',
+          sentenceHash: payload.sentenceAnchor?.hash,
+          sentenceText: payload.sentenceAnchor?.text,
+        }) ?? null;
+      if (!resolvedRange || resolvedRange.to <= resolvedRange.from) {
+        return { status: 'needs_rebind' as const };
+      }
+      const rangeText = resolvedRange.text ?? payload.originalText;
+      const nextText = sanitizeReplacementText(rawNextText, rangeText);
+      if (!nextText) {
+        return { status: 'needs_rebind' as const };
+      }
+      const anchorRangeBase =
+        typeof resolvedRange.relativeStart === 'number'
+          ? {
+              mode: 'paragraph' as const,
+              start: resolvedRange.relativeStart,
+              end: resolvedRange.relativeEnd ?? resolvedRange.relativeStart,
+              nodeId: resolvedRange.paragraphNodeId ?? payload.anchorNodeId ?? undefined,
+            }
+          : {
+              mode: 'doc' as const,
+              start: resolvedRange.from,
+              end: resolvedRange.to,
+              nodeId: resolvedRange.paragraphNodeId ?? payload.anchorNodeId ?? undefined,
+            };
+      const anchorRangeUpdated = {
+        ...anchorRangeBase,
+        end: anchorRangeBase.start + nextText.length,
+      };
+      if (rangeText.trim() === nextText.trim()) {
+        return {
+          status: 'no_change' as const,
+          selectionStart: resolvedRange.from,
+          selectionEnd: resolvedRange.to,
+          nextText,
+          anchorRange: anchorRangeBase,
+        };
+      }
+      handler.restoreSelection?.(resolvedRange.from, resolvedRange.to);
+      handler.applyEdit({
+        blockId: payload.blockId,
+        suggestionId: 'assertion_narrative_update',
+        suggestionLabel: 'Narrative update',
+        reason: 'Aligns the narrative sentence with the corrected assertion.',
+        selectionStart: resolvedRange.from,
+        selectionEnd: resolvedRange.to,
+        originalText: rangeText,
+        proposedText: nextText,
+      });
+      return {
+        status: 'applied' as const,
+        selectionStart: resolvedRange.from,
+        selectionEnd: resolvedRange.from + nextText.length,
+        nextText,
+        anchorRange: anchorRangeUpdated,
+      };
+    },
+    [sanitizeReplacementText],
+  );
+
+  const highlightAssertionSentence = useCallback(
+    (blockId: string, nodeId?: string | null) => {
+      if (typeof document === 'undefined') return;
+      const blockTarget =
+        document.querySelector<HTMLElement>(`.qs-block-shell[data-block-id="${blockId}"]`) ??
+        document.querySelector<HTMLElement>(`.canvas-block[data-block-id="${blockId}"]`);
+      const sentenceTarget =
+        nodeId && blockTarget
+          ? blockTarget.querySelector<HTMLElement>(
+              `.paragraph-has-assertion[data-node-id="${nodeId}"]`,
+            )
+          : null;
+      const highlightTarget = sentenceTarget ?? blockTarget;
+      if (!highlightTarget) return;
+      highlightTarget.classList.add('assertion-sentence-highlight');
+      window.setTimeout(() => {
+        highlightTarget.classList.remove('assertion-sentence-highlight');
+      }, 1400);
+    },
+    [],
+  );
+
   const buildAssertionBindingMetadata = useCallback((assertion: Assertion) => {
     const category =
       assertion.type === 'directional'
@@ -2368,10 +2637,55 @@ const resolveAssertionPayload = (
       setAssertionDraft(null);
       setActiveAssertionId(assertionId);
       const target = assertions.find((item) => item.id === assertionId);
-      const shouldEdit = mode === 'edit' || target?.status === 'CONTRADICTED';
+      const evaluation = target
+        ? getAssertionEvaluationResult(assertionId, buildAssertionScopeKey(target))
+        : null;
+      const shouldEdit =
+        mode === 'edit' ||
+        evaluation?.status === 'contradicted' ||
+        evaluation?.status === 'insufficient_data' ||
+        target?.sentenceStatus === 'needs_review' ||
+        (!evaluation && target?.status === 'CONTRADICTED');
       setIsAssertionEditing(Boolean(shouldEdit));
     },
     [assertions],
+  );
+
+  const handleAssertionRemove = useCallback(
+    (assertionId: string) => {
+      const target = assertions.find((item) => item.id === assertionId);
+      if (!target) return;
+      removeAssertion(assertionId);
+      const location = findCanvasSectionForBlock(target.textBlockId);
+      if (location) {
+        dispatch({
+          type: 'REMOVE_BLOCK_ASSERTION',
+          sectionId: location.sectionId,
+          blockId: target.textBlockId,
+          assertionId,
+        });
+      }
+      if (activeAssertionId === assertionId) {
+        setAssertionDraft(null);
+        setActiveAssertionId(null);
+        setIsAssertionEditing(false);
+      }
+      runAssertionEvaluations();
+      console.info('[Audit] Assertion removed', {
+        assertionId,
+        textBlockId: target.textBlockId,
+        statement: target.statement,
+        removedAt: new Date().toISOString(),
+      });
+    },
+    [
+      activeAssertionId,
+      assertions,
+      dispatch,
+      findCanvasSectionForBlock,
+      removeAssertion,
+      runAssertionEvaluations,
+    ],
   );
 
   const handleAssertionPanelConfirm = useCallback(
@@ -2380,6 +2694,9 @@ const resolveAssertionPayload = (
       if (!assertionDraft && !activeEditing) {
         showAssertionError('Assertion context was lost. Please reselect and try again.');
         return;
+      }
+      if (sentenceRebindWarning) {
+        setSentenceRebindWarning(null);
       }
       const textBlockId = activeEditing
         ? activeAssertion?.textBlockId ?? ''
@@ -2393,59 +2710,260 @@ const resolveAssertionPayload = (
       const toOffset = activeEditing
         ? activeAssertion?.selectionEnd ?? 0
         : assertionDraft?.toOffset ?? 0;
-        const metricSource = payload.type === 'directional' ? payload.measure : payload.metric;
-        if (!metricSource) return;
-        const metricId = metricSource.id;
-        const metricLabel = metricSource.label;
-        const tableIds = new Set<string>(metricSource.sourceTableIds);
-        payload.timeRange?.sourceTableIds?.forEach((id) => tableIds.add(id));
-        payload.segment?.sourceTableIds?.forEach((id) => tableIds.add(id));
-        if (activeEditing && activeAssertion) {
-          updateAssertion(activeAssertion.id, {
+      const metricSource = payload.type === 'directional' ? payload.measure : payload.metric;
+      if (!metricSource) return;
+      const metricId = metricSource.id;
+      const metricLabel = metricSource.label;
+      const resolveSegments = () => {
+        if (payload.splitSegments && payload.splitSegments.length > 0) {
+          const unique = new Map(payload.splitSegments.map((segment) => [segment.id, segment]));
+          return Array.from(unique.values());
+        }
+        return payload.segment ? [payload.segment] : [null];
+      };
+      const segmentsToBind = resolveSegments();
+      const buildTableIds = (segment: SegmentOption | null) => {
+        const ids = new Set<string>(metricSource.sourceTableIds);
+        payload.timeRange?.sourceTableIds?.forEach((id) => ids.add(id));
+        segment?.sourceTableIds?.forEach((id) => ids.add(id));
+        return Array.from(ids).filter(Boolean);
+      };
+      const buildLogicBlocksForSegment = (
+        blocks: Assertion['logicBlocks'],
+        segment: SegmentOption | null,
+      ) => {
+        if (!segment) return blocks;
+        const hasScope = blocks.some((block) => block.id === 'scope-segment');
+        if (!hasScope) {
+          return [
+            ...blocks,
+            { id: 'scope-segment', label: 'Scope', value: segment.label },
+          ];
+        }
+        return blocks.map((block) =>
+          block.id === 'scope-segment'
+            ? { ...block, value: segment.label }
+            : block,
+        );
+      };
+
+      const originalStatement = activeEditing
+        ? activeAssertion?.statement ?? ''
+        : assertionDraft?.selectedText ?? '';
+      let nextStatement = originalStatement;
+      const handler = textActionHandlers.current.get(textBlockId);
+      const resolvedAnchorRange =
+        handler?.resolveTextRange?.({
+          selectionStart: fromOffset,
+          selectionEnd: toOffset,
+          originalText: originalStatement,
+          anchorNodeId,
+        }) ?? null;
+      const resolvedAnchor =
+        resolvedAnchorRange && resolvedAnchorRange.to > resolvedAnchorRange.from
+          ? buildSentenceAnchor({
+              start:
+                typeof resolvedAnchorRange.relativeStart === 'number'
+                  ? resolvedAnchorRange.relativeStart
+                  : resolvedAnchorRange.from,
+              end:
+                typeof resolvedAnchorRange.relativeEnd === 'number'
+                  ? resolvedAnchorRange.relativeEnd
+                  : resolvedAnchorRange.to,
+              text: resolvedAnchorRange.text ?? originalStatement,
+              nodeId: resolvedAnchorRange.paragraphNodeId ?? anchorNodeId,
+              mode:
+                typeof resolvedAnchorRange.relativeStart === 'number'
+                  ? 'paragraph'
+                  : 'doc',
+            })
+          : null;
+      let nextSelectionStart =
+        (activeEditing && Number.isFinite(activeAssertion?.selectionStart)
+          ? activeAssertion?.selectionStart
+          : undefined) ??
+        resolvedAnchorRange?.from ??
+        fromOffset;
+      let nextSelectionEnd =
+        (activeEditing && Number.isFinite(activeAssertion?.selectionEnd)
+          ? activeAssertion?.selectionEnd
+          : undefined) ??
+        resolvedAnchorRange?.to ??
+        toOffset;
+      let narrativeVerified = false;
+      const baseSentenceAnchor =
+        (activeEditing && activeAssertion?.sentenceAnchor) ||
+        resolvedAnchor ||
+        buildSentenceAnchor({
+          start: nextSelectionStart,
+          end: nextSelectionEnd,
+          text: originalStatement,
+          nodeId: anchorNodeId,
+          mode: 'doc',
+        });
+      let nextSentenceAnchor = baseSentenceAnchor ?? null;
+      const narrativeUpdate = payload.narrativeUpdate;
+      if (narrativeUpdate && narrativeUpdate.mode !== 'dismiss') {
+        const proposed = (narrativeUpdate.text ?? narrativeUpdate.proposedText ?? '').trim();
+        if (proposed && proposed !== originalStatement.trim()) {
+          const applied = applyNarrativeUpdateToCanvas({
+            blockId: textBlockId,
+            selectionStart: fromOffset,
+            selectionEnd: toOffset,
+            anchorNodeId,
+            originalText: originalStatement,
+            nextText: proposed,
+            sentenceAnchor: baseSentenceAnchor,
+          });
+          if (applied.status === 'needs_rebind') {
+            if (activeEditing && activeAssertion) {
+              updateAssertion(activeAssertion.id, { sentenceStatus: 'needs_review' });
+            }
+            setSentenceRebindWarning({
+              assertionId: activeAssertion?.id,
+              blockId: textBlockId,
+              nodeId: anchorNodeId,
+            });
+            return;
+          }
+          narrativeVerified = true;
+          nextStatement = applied.nextText;
+          nextSelectionStart = applied.selectionStart;
+          nextSelectionEnd = applied.selectionEnd;
+          nextSentenceAnchor =
+            (applied.anchorRange
+              ? buildSentenceAnchor({
+                  start: applied.anchorRange.start,
+                  end: applied.anchorRange.end,
+                  text: nextStatement,
+                  nodeId: applied.anchorRange.nodeId ?? anchorNodeId,
+                  mode: applied.anchorRange.mode,
+                })
+              : null) ??
+            buildSentenceAnchor({
+              start: nextSelectionStart,
+              end: nextSelectionEnd,
+              text: nextStatement,
+              nodeId: anchorNodeId,
+              mode: 'doc',
+            }) ??
+            baseSentenceAnchor;
+        }
+      }
+      const nextSentenceStatus =
+        activeEditing && activeAssertion?.sentenceStatus === 'needs_review' && !narrativeVerified
+          ? 'needs_review'
+          : 'ok';
+
+      if (activeEditing && activeAssertion) {
+        const [primarySegment, ...additionalSegments] = segmentsToBind;
+        const primaryLogicBlocks = buildLogicBlocksForSegment(
+          payload.logicBlocks,
+          primarySegment,
+        );
+        const primaryAssertion = {
+          ...activeAssertion,
+          type: payload.type,
+          metricId,
+          metricLabel,
+          scope: {
+            timeRangeId: payload.timeRange?.id,
+            timeRangeLabel: payload.timeRange?.label,
+            segmentId: primarySegment?.id,
+            segmentLabel: primarySegment?.label,
+          },
+          sourceTableIds: buildTableIds(primarySegment),
+          logicBlocks: primaryLogicBlocks,
+          status: 'BOUND' as const,
+          polarity: payload.polarity,
+          thresholdValue: payload.thresholdValue,
+          rankValue: payload.rankValue,
+          interpretation: payload.interpretation,
+          projection: payload.projection,
+          statement: nextStatement,
+          selectionStart: nextSelectionStart,
+          selectionEnd: nextSelectionEnd,
+          sentenceAnchor: nextSentenceAnchor ?? activeAssertion.sentenceAnchor,
+          sentenceStatus: nextSentenceStatus,
+          updatedAt: Date.now(),
+        };
+        updateAssertion(activeAssertion.id, primaryAssertion);
+        registerAssertionBinding(buildAssertionBindingMetadata(primaryAssertion));
+
+        additionalSegments.forEach((segment) => {
+          const assertionId = `assertion-${Date.now()}-${Math.random()
+            .toString(36)
+            .slice(2, 8)}`;
+          const logicBlocks = buildLogicBlocksForSegment(payload.logicBlocks, segment);
+          const assertion: Assertion = {
+            id: assertionId,
             type: payload.type,
+            textBlockId: textBlockId,
+            statement: nextStatement,
+            anchor: {
+              kind: 'paragraph',
+              nodeId: anchorNodeId ?? undefined,
+            },
+            selectionStart: nextSelectionStart,
+            selectionEnd: nextSelectionEnd,
+            sentenceAnchor: nextSentenceAnchor ?? baseSentenceAnchor ?? undefined,
+            sentenceStatus: nextSentenceStatus,
             metricId,
             metricLabel,
             scope: {
               timeRangeId: payload.timeRange?.id,
               timeRangeLabel: payload.timeRange?.label,
-              segmentId: payload.segment?.id,
-              segmentLabel: payload.segment?.label,
+              segmentId: segment?.id,
+              segmentLabel: segment?.label,
             },
-            sourceTableIds: Array.from(tableIds).filter(Boolean),
-            logicBlocks: payload.logicBlocks,
+            sourceTableIds: buildTableIds(segment),
+            logicBlocks,
             status: 'BOUND',
             polarity: payload.polarity,
             thresholdValue: payload.thresholdValue,
             rankValue: payload.rankValue,
             interpretation: payload.interpretation,
             projection: payload.projection,
-            statement: activeAssertion.statement,
-          });
-          registerAssertionBinding(
-            buildAssertionBindingMetadata({
-              ...activeAssertion,
-              type: payload.type,
-              metricId,
-              metricLabel,
-              scope: {
-                timeRangeId: payload.timeRange?.id,
-                timeRangeLabel: payload.timeRange?.label,
-                segmentId: payload.segment?.id,
-                segmentLabel: payload.segment?.label,
-              },
-              sourceTableIds: Array.from(tableIds).filter(Boolean),
-              logicBlocks: payload.logicBlocks,
-              status: 'BOUND',
-              polarity: payload.polarity,
-              thresholdValue: payload.thresholdValue,
-              rankValue: payload.rankValue,
-              interpretation: payload.interpretation,
-              projection: payload.projection,
-              statement: activeAssertion.statement,
-              updatedAt: Date.now(),
-            }),
-          );
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          };
+          addAssertion(assertion);
+          const location = findCanvasSectionForBlock(textBlockId);
+          if (location) {
+            const section = canvasState.sections.find((item) => item.id === location.sectionId);
+            const textBlock = section?.blocks.find((block) => block.id === textBlockId);
+            if (textBlock?.type === 'text') {
+              const existingIds = (textBlock as TextBlock).assertionIds ?? [];
+              if (!existingIds.includes(assertionId)) {
+                dispatch({
+                  type: 'ADD_BLOCK_ASSERTION',
+                  sectionId: location.sectionId,
+                  blockId: textBlockId,
+                  assertionId,
+                });
+              }
+            }
+          }
+          registerAssertionBinding(buildAssertionBindingMetadata(assertion));
+        });
+
+        setAssertionDraft(null);
+        setActiveAssertionId(null);
         setIsAssertionEditing(false);
+        runAssertionEvaluations();
+        if (typeof document !== 'undefined') {
+          const target =
+            document.querySelector<HTMLElement>(
+              `.qs-block-shell[data-block-id="${textBlockId}"]`,
+            ) ??
+            document.querySelector<HTMLElement>(
+              `.canvas-block[data-block-id="${textBlockId}"]`,
+            );
+          target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          target?.focus({ preventScroll: true });
+        }
+        highlightAssertionSentence(textBlockId, anchorNodeId);
+        recordInteraction(textBlockId);
         return;
       }
 
@@ -2454,30 +2972,34 @@ const resolveAssertionPayload = (
         return;
       }
 
-      const assertionId = `assertion-${Date.now()}-${Math.random()
-        .toString(36)
-        .slice(2, 8)}`;
+      segmentsToBind.forEach((segment) => {
+        const assertionId = `assertion-${Date.now()}-${Math.random()
+          .toString(36)
+          .slice(2, 8)}`;
+        const logicBlocks = buildLogicBlocksForSegment(payload.logicBlocks, segment);
         const assertion: Assertion = {
           id: assertionId,
           type: payload.type,
           textBlockId: textBlockId,
-          statement: assertionDraft.selectedText,
-        anchor: {
-          kind: 'paragraph',
-          nodeId: anchorNodeId ?? undefined,
-        },
-        selectionStart: fromOffset,
-          selectionEnd: toOffset,
+          statement: nextStatement,
+          anchor: {
+            kind: 'paragraph',
+            nodeId: anchorNodeId ?? undefined,
+          },
+          selectionStart: nextSelectionStart,
+          selectionEnd: nextSelectionEnd,
+          sentenceAnchor: nextSentenceAnchor ?? baseSentenceAnchor ?? undefined,
+          sentenceStatus: nextSentenceStatus,
           metricId,
           metricLabel,
           scope: {
             timeRangeId: payload.timeRange?.id,
             timeRangeLabel: payload.timeRange?.label,
-            segmentId: payload.segment?.id,
-            segmentLabel: payload.segment?.label,
+            segmentId: segment?.id,
+            segmentLabel: segment?.label,
           },
-          sourceTableIds: Array.from(tableIds).filter(Boolean),
-          logicBlocks: payload.logicBlocks,
+          sourceTableIds: buildTableIds(segment),
+          logicBlocks,
           status: 'BOUND',
           polarity: payload.polarity,
           thresholdValue: payload.thresholdValue,
@@ -2487,36 +3009,59 @@ const resolveAssertionPayload = (
           createdAt: Date.now(),
           updatedAt: Date.now(),
         };
-      addAssertion(assertion);
-      const location = findCanvasSectionForBlock(textBlockId);
-      if (location) {
-        const section = canvasState.sections.find((item) => item.id === location.sectionId);
-        const textBlock = section?.blocks.find((block) => block.id === textBlockId);
-        if (textBlock?.type === 'text') {
-          const existingIds = (textBlock as TextBlock).assertionIds ?? [];
-          if (!existingIds.includes(assertionId)) {
-            dispatch({
-              type: 'ADD_BLOCK_ASSERTION',
-              sectionId: location.sectionId,
-              blockId: textBlockId,
-              assertionId,
-            });
+        addAssertion(assertion);
+        const location = findCanvasSectionForBlock(textBlockId);
+        if (location) {
+          const section = canvasState.sections.find((item) => item.id === location.sectionId);
+          const textBlock = section?.blocks.find((block) => block.id === textBlockId);
+          if (textBlock?.type === 'text') {
+            const existingIds = (textBlock as TextBlock).assertionIds ?? [];
+            if (!existingIds.includes(assertionId)) {
+              dispatch({
+                type: 'ADD_BLOCK_ASSERTION',
+                sectionId: location.sectionId,
+                blockId: textBlockId,
+                assertionId,
+              });
+            }
           }
         }
-      }
-      registerAssertionBinding(buildAssertionBindingMetadata(assertion));
+        registerAssertionBinding(buildAssertionBindingMetadata(assertion));
+      });
       setAssertionDraft(null);
-      setActiveAssertionId(assertionId);
+      setActiveAssertionId(null);
+      setIsAssertionEditing(false);
+      runAssertionEvaluations();
+      if (typeof document !== 'undefined') {
+        const target =
+          document.querySelector<HTMLElement>(
+            `.qs-block-shell[data-block-id="${textBlockId}"]`,
+          ) ??
+          document.querySelector<HTMLElement>(
+            `.canvas-block[data-block-id="${textBlockId}"]`,
+          );
+        target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target?.focus({ preventScroll: true });
+      }
+      highlightAssertionSentence(textBlockId, anchorNodeId);
+      recordInteraction(textBlockId);
     },
     [
       activeAssertion,
       assertionDraft,
+      applyNarrativeUpdateToCanvas,
+      buildSentenceAnchor,
       buildAssertionBindingMetadata,
       canvasState.sections,
       dispatch,
       findCanvasSectionForBlock,
+      highlightAssertionSentence,
       isAssertionEditing,
       addAssertion,
+      recordInteraction,
+      runAssertionEvaluations,
+      sentenceRebindWarning,
+      setSentenceRebindWarning,
       showAssertionError,
       updateAssertion,
     ],
@@ -2530,7 +3075,15 @@ const resolveAssertionPayload = (
       setAssertionDraft(null);
       setActiveAssertionId(detail.assertionId);
       const target = assertions.find((item) => item.id === detail.assertionId);
-      const shouldEdit = detail.mode === 'edit' || target?.status === 'CONTRADICTED';
+      const evaluation = target
+        ? getAssertionEvaluationResult(detail.assertionId, buildAssertionScopeKey(target))
+        : null;
+      const shouldEdit =
+        detail.mode === 'edit' ||
+        evaluation?.status === 'contradicted' ||
+        evaluation?.status === 'insufficient_data' ||
+        target?.sentenceStatus === 'needs_review' ||
+        (!evaluation && target?.status === 'CONTRADICTED');
       setIsAssertionEditing(Boolean(shouldEdit));
     };
     window.addEventListener('assertion-open', handleOpen as EventListener);
@@ -2540,36 +3093,21 @@ const resolveAssertionPayload = (
   }, [assertions]);
 
   useEffect(() => {
-    if (!assertions.length) {
-      setAssertionEvaluationResults([]);
-      setEvaluationResults([]);
-      recomputeContradictions();
-      return;
-    }
-    const results = evaluateAssertions({
-      assertions,
-      metrics: assertionSources.metrics,
-      measures: assertionSources.measures,
-      timeRanges: assertionSources.timeRanges,
-      segments: assertionSources.segments,
-      getTable,
-      getDerivedTable: (blockId: string) => derivedTablesById.get(blockId) ?? null,
-    });
-    setAssertionEvaluationResults(results);
-    setEvaluationResults(results);
-    recomputeContradictions();
-    }, [
-      assertions,
-      assertionSources.metrics,
-      assertionSources.measures,
-      assertionSources.segments,
-      assertionSources.timeRanges,
-      dataStoreUpdatedAt,
-      derivedTablesById,
-    getTable,
-    setEvaluationResults,
-    recomputeContradictions,
-  ]);
+    if (typeof window === 'undefined') return undefined;
+    const handleRemove = (event: Event) => {
+      const detail = (event as CustomEvent<{ assertionId?: string }>).detail;
+      if (!detail?.assertionId) return;
+      handleAssertionRemove(detail.assertionId);
+    };
+    window.addEventListener('assertion-remove', handleRemove as EventListener);
+    return () => {
+      window.removeEventListener('assertion-remove', handleRemove as EventListener);
+    };
+  }, [handleAssertionRemove]);
+
+  useEffect(() => {
+    runAssertionEvaluations();
+  }, [dataStoreUpdatedAt, runAssertionEvaluations]);
 
   useEffect(() => {
     const subscriptions = derivedSourceSubscriptionsRef.current;
@@ -3510,8 +4048,21 @@ const resolveAssertionPayload = (
               onPreviewEvaluation={previewAssertionEvaluation}
               readOnly={Boolean(activeAssertion && !isAssertionEditing)}
               onRequestEdit={() => setIsAssertionEditing(true)}
+              onUpdateDraft={handleAssertionDraftUpdate}
               onCancel={handleAssertionPanelCancel}
               onConfirm={handleAssertionPanelConfirm}
+              sentenceRebindWarning={
+                activeSentenceWarning
+                  ? {
+                      message: 'Sentence changed since binding. Click to locate and re-bind.',
+                      onLocate: () =>
+                        highlightAssertionSentence(
+                          activeSentenceWarning.blockId,
+                          activeSentenceWarning.nodeId,
+                        ),
+                    }
+                  : undefined
+              }
             />
           ) : null}
         </div>

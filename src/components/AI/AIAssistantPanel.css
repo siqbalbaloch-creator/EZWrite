@@ -147,32 +147,100 @@
 .ai-assertions-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 2px;
 }
 
 .ai-assertion-item {
-  border-radius: 12px;
-  border: 1px solid rgba(148, 163, 184, 0.5);
-  background: #ffffff;
-  padding: 8px 10px;
-  text-align: left;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  cursor: pointer;
-  transition: border 0.15s ease, background 0.15s ease;
-}
-
-.ai-assertion-row {
+  padding: 6px 4px;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.35);
+  background: transparent;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.ai-assertion-item:last-child {
+  border-bottom: none;
+}
+
+.ai-assertion-item--flagged {
+  border-bottom-color: rgba(248, 113, 113, 0.45);
+  background: rgba(254, 242, 242, 0.35);
+}
+
+.ai-assertion-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: hidden;
+}
+
+.ai-assertion-main {
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+  max-width: 100%;
+  display: block;
+  overflow: hidden;
+}
+
+.ai-assertion-main:focus-visible {
+  outline: 2px solid rgba(99, 102, 241, 0.5);
+  outline-offset: 2px;
+  border-radius: 8px;
 }
 
 .ai-assertion-item:hover {
-  border-color: rgba(148, 163, 184, 0.8);
-  background: #f8fafc;
+  border-bottom-color: rgba(148, 163, 184, 0.6);
+  background: rgba(248, 250, 252, 0.7);
+}
+
+.ai-assertion-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ai-assertion-edit {
+  border: 1px solid rgba(148, 163, 184, 0.5);
+  background: rgba(248, 250, 252, 0.9);
+  color: #334155;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.ai-assertion-edit:hover {
+  border-color: rgba(99, 102, 241, 0.45);
+  color: #1e293b;
+  background: #ffffff;
+}
+
+.ai-assertion-remove {
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  background: transparent;
+  color: #9f2f2f;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.ai-assertion-remove:hover {
+  border-color: rgba(220, 38, 38, 0.5);
+  color: #7f1d1d;
+  background: rgba(254, 242, 242, 0.6);
 }
 
 .ai-assertion-text {
@@ -180,41 +248,36 @@
   font-weight: 600;
   color: #0f172a;
   line-height: 1.35;
-}
-
-.ai-assertion-status {
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  padding: 2px 6px;
-  border-radius: 999px;
-  border: 1px solid transparent;
   white-space: nowrap;
-}
-
-.ai-assertion-status--valid {
-  background: #f1f5f9;
-  color: #475569;
-  border-color: rgba(148, 163, 184, 0.5);
-}
-
-.ai-assertion-status--contradicted {
-  background: rgba(254, 242, 242, 0.9);
-  color: #b91c1c;
-  border-color: rgba(248, 113, 113, 0.6);
-}
-
-.ai-assertion-status--insufficient_data {
-  background: rgba(254, 249, 195, 0.9);
-  color: #92400e;
-  border-color: rgba(234, 179, 8, 0.6);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
 }
 
 .ai-assertion-meta {
   font-size: 11px;
   color: #64748b;
   letter-spacing: 0.02em;
+}
+
+.ai-assertion-meta-status {
+  font-weight: 600;
+}
+
+.ai-assertion-meta-status--valid {
+  color: #475569;
+}
+
+.ai-assertion-meta-status--contradicted {
+  color: #b91c1c;
+}
+
+.ai-assertion-meta-status--insufficient_data {
+  color: #92400e;
+}
+
+.ai-assertion-meta-status--needs_review {
+  color: #b45309;
 }
 
 .ai-guidance-section {

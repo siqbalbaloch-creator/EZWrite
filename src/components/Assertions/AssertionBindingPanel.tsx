@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AssertionLogicBlock,
   AssertionType,
@@ -18,6 +18,9 @@ import type {
 } from '../../truth/assertionSources';
 import type { AssertionDraft } from '../../canvas/textContext';
 import type { AssertionEvaluationResult } from '../../Services/assertionEvaluationRegistry';
+import { getCrossBlockContradictionsForAssertion } from '../../Services/integrityResultsRegistry';
+import { useAssertionStore } from '../../stores/assertionStore';
+import { splitSentences, normalizeSentenceSlice } from '../../utils/sentenceUtils';
 import './AssertionBindingPanel.css';
 
 export type AssertionBindingPayload = {
@@ -26,12 +29,18 @@ export type AssertionBindingPayload = {
   measure?: MeasureOption | null;
   timeRange?: TimeRangeOption | null;
   segment?: SegmentOption | null;
+  splitSegments?: SegmentOption[];
   polarity?: DirectionalPolarity | ThresholdPolarity | RankPolarity;
   thresholdValue?: number;
   rankValue?: number;
   interpretation?: DirectionalInterpretation;
   projection?: DirectionalProjection;
   logicBlocks: AssertionLogicBlock[];
+  narrativeUpdate?: {
+    mode: 'accept' | 'edit' | 'dismiss';
+    proposedText: string;
+    text?: string;
+  };
 };
 
 interface AssertionBindingPanelProps {
@@ -68,11 +77,17 @@ interface AssertionBindingPanelProps {
     interpretation?: DirectionalInterpretation;
     projection?: DirectionalProjection;
     statement: string;
+    assertionId?: string | null;
   }) => AssertionEvaluationResult | null;
   readOnly?: boolean;
   onRequestEdit?: () => void;
+  onUpdateDraft?: (update: Partial<AssertionDraft>) => void;
   onCancel: () => void;
   onConfirm: (payload: AssertionBindingPayload) => void;
+  sentenceRebindWarning?: {
+    message: string;
+    onLocate?: () => void;
+  };
 }
 
 const ASSERTION_TYPES: Array<{ id: AssertionType; label: string }> = [
@@ -89,15 +104,15 @@ const INTERPRETATION_OPTIONS: DirectionalInterpretation[] = [
   { id: 'peak_end', label: 'Peak to end' },
 ];
 
-type IntentFieldKey =
-  | 'type'
-  | 'polarity'
-  | 'measure'
-  | 'metric'
-  | 'segment'
-  | 'timeRange';
+type IntentSuggestionState = 'use' | 'applied' | 'hidden';
 
-type IntentFieldStatus = 'idle' | 'applied' | 'dismissed';
+type ResolutionProposal = {
+  id: string;
+  title: string;
+  summary: string;
+  changes: string[];
+  apply: () => void;
+};
 
 const buildLogicBlocks = (input: {
   type: AssertionType;
@@ -106,6 +121,7 @@ const buildLogicBlocks = (input: {
   sourceLabel?: string;
   timeRange?: TimeRangeOption | null;
   segment?: SegmentOption | null;
+  hasSegmentOptions?: boolean;
   polarity?: string;
   thresholdValue?: number;
   rankValue?: number;
@@ -126,6 +142,8 @@ const buildLogicBlocks = (input: {
   }
   if (input.segment) {
     blocks.push({ id: 'scope-segment', label: 'Scope', value: input.segment.label });
+  } else if (input.hasSegmentOptions) {
+    blocks.push({ id: 'scope-segment', label: 'Scope', value: 'All entities' });
   }
   if (input.timeRange) {
     blocks.push({ id: 'scope-time', label: 'Time range', value: input.timeRange.label });
@@ -188,6 +206,15 @@ const buildLogicBlocks = (input: {
 };
 
 const normalizeForMatch = (value?: string) => value?.toLowerCase().trim() ?? '';
+
+const resolveSuggestionState = (
+  currentValue?: string,
+  suggestedValue?: string | null,
+): IntentSuggestionState => {
+  if (!suggestedValue) return 'hidden';
+  if (!currentValue) return 'use';
+  return currentValue === suggestedValue ? 'applied' : 'hidden';
+};
 
 const inferAssertionType = (text?: string): AssertionType | '' => {
   const normalized = normalizeForMatch(text);
@@ -317,17 +344,234 @@ const inferTimeRangeFromText = (
   return null;
 };
 
+const inferInterpretationFromText = (
+  text: string | undefined,
+): DirectionalInterpretationId | null => {
+  const normalized = normalizeForMatch(text);
+  if (!normalized) return null;
+  if (/\b(peak|max|highest|record)\b/.test(normalized)) return 'peak_end';
+  if (/\b(average|avg|trend|trended)\b/.test(normalized)) return 'average_trend';
+  if (/\b(start|end|from|to|over|through)\b/.test(normalized)) return 'start_end';
+  return null;
+};
+
+const parseNumericCandidate = (raw: string): number | null => {
+  if (!raw) return null;
+  let normalized = raw.trim();
+  if (!normalized) return null;
+  const isPercent = normalized.endsWith('%');
+  if (isPercent) normalized = normalized.slice(0, -1);
+  normalized = normalized.replace(/,/g, '');
+  normalized = normalized.replace(/^\$/, '');
+  if (normalized.startsWith('(') && normalized.endsWith(')')) {
+    normalized = `-${normalized.slice(1, -1)}`;
+  }
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed)) return null;
+  return isPercent ? parsed / 100 : parsed;
+};
+
+const extractFirstNumeric = (text?: string | null) => {
+  if (!text) return null;
+  const match = text.match(/([-+]?[\d,.]+%?)/);
+  if (!match) return null;
+  return parseNumericCandidate(match[1]);
+};
+
+const inferThresholdValueFromText = (text: string | undefined) => {
+  if (!text) return null;
+  const match = text.match(/([-+]?[\d,.]+%?)/);
+  if (!match) return null;
+  return parseNumericCandidate(match[1]);
+};
+
+const inferRankValueFromText = (text: string | undefined) => {
+  if (!text) return null;
+  const normalized = text.toLowerCase();
+  const match = normalized.match(/\b(top|bottom)\s+(\d+)(?:st|nd|rd|th)?\b/);
+  if (match) {
+    const parsed = Number(match[2]);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  const numberMatch = normalized.match(/\b(\d+)(?:st|nd|rd|th)?\b/);
+  if (numberMatch) {
+    const parsed = Number(numberMatch[1]);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+};
+
+const scoreTextMatch = (text: string, candidate?: string | null) => {
+  if (!candidate) return 0;
+  const normalizedText = normalizeForMatch(text);
+  const normalizedCandidate = normalizeForMatch(candidate);
+  if (!normalizedText || !normalizedCandidate) return 0;
+  if (normalizedText.includes(normalizedCandidate)) {
+    return normalizedCandidate.length + 10;
+  }
+  return 0;
+};
+
+const pickPreferredMeasure = (
+  text: string,
+  measures: MeasureOption[],
+  timeRanges: TimeRangeOption[],
+  segments: SegmentOption[],
+) => {
+  if (!measures.length) return null;
+  const globalSegmentMatches = matchSegmentsFromText(text, segments);
+  let best: { option: MeasureOption; score: number } | null = null;
+  measures.forEach((option) => {
+    const sourceSegments = segments.filter(
+      (segment) => segment.sourceBlockId === option.sourceBlockId,
+    );
+    const hasEntityMatch = matchSegmentsFromText(text, sourceSegments).length > 0;
+    const missingEntityPenalty =
+      globalSegmentMatches.length > 0 && sourceSegments.length === 0 ? -6 : 0;
+    const score =
+      scoreTextMatch(text, option.label) +
+      (option.sourceKind === 'derived_table' ? 4 : 0) +
+      (option.projectionKind === 'wide' && (option.timeSlices?.length ?? 0) >= 2 ? 2 : 0) +
+      (option.projectionKind === 'time_column' &&
+      timeRanges.some((range) => range.sourceBlockId === option.sourceBlockId)
+        ? 1
+        : 0) +
+      (hasEntityMatch ? 6 : 0) +
+      missingEntityPenalty;
+    if (score <= 0) return;
+    if (!best || score > best.score) {
+      best = { option, score };
+    }
+  });
+  if (best) return best.option;
+  const timeReady = measures.filter((option) => {
+    if (option.projectionKind === 'wide') {
+      return (option.timeSlices?.length ?? 0) >= 2;
+    }
+    return timeRanges.some((range) => range.sourceBlockId === option.sourceBlockId);
+  });
+  const derivedPreferred =
+    timeReady.find((option) => option.sourceKind === 'derived_table') ??
+    measures.find((option) => option.sourceKind === 'derived_table');
+  return derivedPreferred ?? timeReady[0] ?? measures[0];
+};
+
+const pickPreferredMetric = (
+  text: string,
+  metrics: MetricOption[],
+  segments: SegmentOption[],
+) => {
+  if (!metrics.length) return null;
+  const globalSegmentMatches = matchSegmentsFromText(text, segments);
+  let best: { option: MetricOption; score: number } | null = null;
+  metrics.forEach((option) => {
+    const sourceSegments = segments.filter(
+      (segment) => segment.sourceBlockId === option.sourceBlockId,
+    );
+    const hasEntityMatch = matchSegmentsFromText(text, sourceSegments).length > 0;
+    const missingEntityPenalty =
+      globalSegmentMatches.length > 0 && sourceSegments.length === 0 ? -6 : 0;
+    const score =
+      scoreTextMatch(text, option.label) +
+      scoreTextMatch(text, option.columnName) +
+      (option.sourceKind === 'derived_table' ? 4 : 0) +
+      (hasEntityMatch ? 6 : 0) +
+      missingEntityPenalty;
+    if (score <= 0) return;
+    if (!best || score > best.score) {
+      best = { option, score };
+    }
+  });
+  if (best) return best.option;
+  return (
+    metrics.find((option) => option.sourceKind === 'derived_table') ?? metrics[0]
+  );
+};
+
+const pickPreferredSegment = (text: string, segments: SegmentOption[]) => {
+  if (!segments.length) return null;
+  let best: { option: SegmentOption; score: number } | null = null;
+  segments.forEach((option) => {
+    const score =
+      scoreTextMatch(text, option.value) +
+      scoreTextMatch(text, option.label) +
+      scoreTextMatch(text, option.columnName);
+    if (score <= 0) return;
+    if (!best || score > best.score) {
+      best = { option, score };
+    }
+  });
+  return best?.option ?? null;
+};
+
+const pickPreferredTimeRange = (text: string, ranges: TimeRangeOption[]) => {
+  if (!ranges.length) return null;
+  const inferred = inferTimeRangeFromText(text, ranges);
+  if (inferred) return inferred;
+  const sorted = [...ranges].sort((a, b) => {
+    const aTime = Date.parse(a.end);
+    const bTime = Date.parse(b.end);
+    if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
+      return bTime - aTime;
+    }
+    return a.label.localeCompare(b.label);
+  });
+  return sorted[0] ?? null;
+};
+
+const matchSegmentsFromText = (text: string, segments: SegmentOption[]) => {
+  if (!text || !segments.length) return [];
+  const normalizedText = normalizeForMatch(text);
+  const matches = segments.filter((segment) => {
+    const value = normalizeForMatch(segment.value);
+    const label = normalizeForMatch(segment.label);
+    const column = normalizeForMatch(segment.columnName);
+    return (
+      (value && normalizedText.includes(value)) ||
+      (label && normalizedText.includes(label)) ||
+      (column && normalizedText.includes(column))
+    );
+  });
+  const unique = new Map(matches.map((segment) => [segment.id, segment]));
+  return Array.from(unique.values());
+};
+
+const scoreSentenceForAssertion = (text: string) => {
+  const normalized = normalizeForMatch(text);
+  if (!normalized) return 0;
+  const keywords = [
+    'increase',
+    'increased',
+    'decrease',
+    'decreased',
+    'stable',
+    'above',
+    'below',
+    'over',
+    'under',
+    'top',
+    'bottom',
+    'highest',
+    'lowest',
+  ];
+  let score = 0;
+  keywords.forEach((keyword) => {
+    if (normalized.includes(keyword)) score += 2;
+  });
+  if (/\d/.test(normalized)) score += 1;
+  return score;
+};
 const formatMeasureOptionLabel = (measure: MeasureOption) =>
   `${measure.label} | ${measure.sourceLabel}`;
 
 const resolveIntentAction = (
-  status: IntentFieldStatus,
+  state: IntentSuggestionState,
   onUse: () => void,
 ) => {
-  if (status === 'applied') {
+  if (state === 'hidden') return null;
+  if (state === 'applied') {
     return <span className="assertion-binding-panel__intent-applied">Applied</span>;
   }
-  if (status === 'dismissed') return null;
   return (
     <button
       type="button"
@@ -337,6 +581,86 @@ const resolveIntentAction = (
       Use
     </button>
   );
+};
+
+const formatSentenceChoiceLabel = (index: number) => {
+  if (index === 0) return 'Use first sentence';
+  if (index === 1) return 'Use second sentence';
+  if (index === 2) return 'Use third sentence';
+  return `Use sentence ${index + 1}`;
+};
+
+const ensureSentence = (value: string) => {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+};
+
+const stripSchemaPrefix = (value?: string) => {
+  if (!value) return '';
+  return value.replace(/^\s*(product|entity|segment)\s*:\s*/i, '').trim();
+};
+
+const buildNarrativeUpdateText = (input: {
+  type: AssertionType;
+  polarity?: string;
+  measureLabel?: string;
+  metricLabel?: string;
+  segmentLabel?: string;
+  timeRangeLabel?: string;
+  interpretation?: DirectionalInterpretation | null;
+  thresholdValue?: number;
+  rankValue?: number;
+}) => {
+  const subjectParts = [];
+  const segmentLabel = stripSchemaPrefix(input.segmentLabel);
+  const measureLabel = stripSchemaPrefix(input.measureLabel);
+  const metricLabel = stripSchemaPrefix(input.metricLabel);
+  if (segmentLabel) subjectParts.push(segmentLabel);
+  if (measureLabel || metricLabel) {
+    subjectParts.push(measureLabel || metricLabel || 'Metric');
+  }
+  const subject = subjectParts.join(' ').trim() || 'The metric';
+  const timeRangeLabel = stripSchemaPrefix(input.timeRangeLabel);
+  const timeLabel = timeRangeLabel ? `in ${timeRangeLabel}` : '';
+  if (input.type === 'directional') {
+    const polarity = input.polarity as DirectionalPolarity | undefined;
+    if (!polarity) return '';
+    const verb =
+      polarity === 'increase'
+        ? 'increased'
+        : polarity === 'decrease'
+          ? 'decreased'
+          : 'remained broadly stable';
+    let interpretation = '';
+    if (input.interpretation?.id === 'peak_end') {
+      interpretation = 'from peak to end';
+    } else if (input.interpretation?.id === 'average_trend') {
+      interpretation = 'on average over the period';
+    } else if (input.interpretation?.id === 'start_end') {
+      interpretation = 'from start to end';
+    }
+    const suffix = [interpretation, timeLabel].filter(Boolean).join(' ');
+    const sentence = `${subject} ${verb}${suffix ? ` ${suffix}` : ' over the period'}`;
+    return ensureSentence(sentence);
+  }
+  if (input.type === 'threshold') {
+    const polarity = input.polarity as ThresholdPolarity | undefined;
+    if (!polarity) return '';
+    const value =
+      Number.isFinite(input.thresholdValue) ? `${input.thresholdValue}` : 'the threshold';
+    const sentence = `${subject} stayed ${polarity} ${value}${timeLabel ? ` ${timeLabel}` : ''}`;
+    return ensureSentence(sentence);
+  }
+  if (input.type === 'rank') {
+    const polarity = input.polarity as RankPolarity | undefined;
+    if (!polarity) return '';
+    const value = Number.isFinite(input.rankValue) ? `${input.rankValue}` : '';
+    const rangeLabel = value ? `${polarity} ${value}` : `${polarity} group`;
+    const sentence = `${subject} ranked in the ${rangeLabel}${timeLabel ? ` ${timeLabel}` : ''}`;
+    return ensureSentence(sentence);
+  }
+  return '';
 };
 
 export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
@@ -352,8 +676,10 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
   onPreviewEvaluation,
   readOnly = false,
   onRequestEdit,
+  onUpdateDraft,
   onCancel,
   onConfirm,
+  sentenceRebindWarning,
 }) => {
   const [assertionType, setAssertionType] = useState<AssertionType | ''>('');
   const [metricId, setMetricId] = useState('');
@@ -364,14 +690,18 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
   const [thresholdValue, setThresholdValue] = useState('');
   const [rankValue, setRankValue] = useState('');
   const [interpretationId, setInterpretationId] = useState<DirectionalInterpretationId | ''>('');
-  const [intentStatus, setIntentStatus] = useState<Record<IntentFieldKey, IntentFieldStatus>>({
-    type: 'idle',
-    polarity: 'idle',
-    measure: 'idle',
-    metric: 'idle',
-    segment: 'idle',
-    timeRange: 'idle',
-  });
+  const [draftEditMode, setDraftEditMode] = useState(false);
+  const [activeResolutionId, setActiveResolutionId] = useState<string | null>(null);
+  const [narrativeUpdateMode, setNarrativeUpdateMode] = useState<'accept' | 'edit' | 'dismiss'>('accept');
+  const [narrativeProposalText, setNarrativeProposalText] = useState('');
+  const [narrativeDraftText, setNarrativeDraftText] = useState('');
+  const autoApplyKeyRef = useRef<string>('');
+  const autoSentenceKeyRef = useRef<string>('');
+  const autoResolutionAppliedRef = useRef<string>('');
+  const autoMultiEntityNarrativeRef = useRef<string>('');
+  const narrativeResolutionRef = useRef<{ polarity: string; type: AssertionType | '' } | null>(null);
+  const narrativeRef = useRef<HTMLDivElement | null>(null);
+  const upsertEvaluationResults = useAssertionStore((state) => state.upsertEvaluationResults);
   const draftText = assertionDraft?.selectedText ?? '';
   const boundText = boundAssertion?.statement ?? '';
   const hasBoundAssertion = Boolean(boundAssertion);
@@ -386,6 +716,53 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
     : 'Selected sentence will appear here once captured.';
   const draftBlockId = assertionDraft?.textBlockId ?? '';
   const draftNodeId = assertionDraft?.anchorNodeId ?? '';
+  const sentenceChoices = useMemo(() => {
+    if (!hasDraft || !draftText) return [];
+    return splitSentences(draftText).map((slice) => normalizeSentenceSlice(slice));
+  }, [draftText, hasDraft]);
+  const hasMultipleSentences = hasDraft && sentenceChoices.length > 1;
+
+  const handleSentenceChoice = useCallback(
+    (choice: { text: string; start: number; end: number }) => {
+      if (!assertionDraft || !onUpdateDraft) return;
+      onUpdateDraft({
+        selectedText: choice.text,
+        fromOffset: assertionDraft.fromOffset + choice.start,
+        toOffset: assertionDraft.fromOffset + choice.end,
+      });
+    },
+    [assertionDraft, onUpdateDraft],
+  );
+
+  useEffect(() => {
+    if (!open || !hasDraft || !hasMultipleSentences || !onUpdateDraft) return;
+    if (draftEditMode) return;
+    const key = `${draftBlockId}:${draftNodeId}:${draftText}`;
+    if (autoSentenceKeyRef.current === key) return;
+    const scored = sentenceChoices
+      .map((choice, index) => ({
+        choice,
+        index,
+        score: scoreSentenceForAssertion(choice.text),
+      }))
+      .sort((a, b) => b.score - a.score || a.index - b.index);
+    const best = scored[0]?.choice;
+    if (!best) return;
+    autoSentenceKeyRef.current = key;
+    handleSentenceChoice(best);
+  }, [
+    autoSentenceKeyRef,
+    draftBlockId,
+    draftEditMode,
+    draftNodeId,
+    draftText,
+    handleSentenceChoice,
+    hasDraft,
+    hasMultipleSentences,
+    onUpdateDraft,
+    open,
+    sentenceChoices,
+  ]);
 
   const handleAssertionTypeChange = (nextType: AssertionType) => {
     setAssertionType(nextType);
@@ -400,16 +777,6 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
     setRankValue('');
   };
 
-  const markIntentApplied = (field: IntentFieldKey) => {
-    setIntentStatus((prev) => ({ ...prev, [field]: 'applied' }));
-  };
-
-  const markIntentDismissed = (field: IntentFieldKey) => {
-    setIntentStatus((prev) =>
-      prev[field] === 'dismissed' ? prev : { ...prev, [field]: 'dismissed' },
-    );
-  };
-
   useEffect(() => {
     if (!open || !hasDraft || !draftBlockId) return;
     setAssertionType('');
@@ -421,14 +788,14 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
     setThresholdValue('');
     setRankValue('');
     setInterpretationId('');
-    setIntentStatus({
-      type: 'idle',
-      polarity: 'idle',
-      measure: 'idle',
-      metric: 'idle',
-      segment: 'idle',
-      timeRange: 'idle',
-    });
+    setDraftEditMode(false);
+    setActiveResolutionId(null);
+    setNarrativeProposalText('');
+    setNarrativeDraftText('');
+    setNarrativeUpdateMode('accept');
+    autoApplyKeyRef.current = '';
+    autoResolutionAppliedRef.current = '';
+    narrativeResolutionRef.current = null;
   }, [open, hasDraft, draftBlockId, draftNodeId]);
 
   useEffect(() => {
@@ -455,7 +822,17 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
         ? String(boundAssertion.rankValue)
         : '',
     );
+    setNarrativeProposalText('');
+    setNarrativeDraftText('');
+    setNarrativeUpdateMode('accept');
+    narrativeResolutionRef.current = null;
   }, [boundAssertion, hasBoundAssertion, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    setActiveResolutionId(null);
+    autoResolutionAppliedRef.current = '';
+  }, [boundAssertion?.id, open]);
 
   const metricOptions = useMemo(() => {
     if (!boundAssertion) return metrics;
@@ -504,6 +881,17 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
     () => measureOptions.find((item) => item.id === measureId) ?? null,
     [measureId, measureOptions],
   );
+
+  const matchedSegments = useMemo(() => {
+    if (!statementText) return [];
+    const sourceId =
+      selectedMeasure?.sourceBlockId ?? selectedMetric?.sourceBlockId ?? null;
+    const pool = sourceId
+      ? segments.filter((segment) => segment.sourceBlockId === sourceId)
+      : segments;
+    return matchSegmentsFromText(statementText, pool);
+  }, [segments, selectedMeasure?.sourceBlockId, selectedMetric?.sourceBlockId, statementText]);
+  const hasMultipleEntities = matchedSegments.length > 1;
 
   const activeSourceBlockId =
     (assertionType === 'directional'
@@ -585,6 +973,17 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
     [interpretationId, interpretationOptions],
   );
 
+  const recommendedInterpretation = useMemo(() => {
+    if (!isDirectional || !selectedMeasure) return null;
+    if (
+      selectedMeasure.projectionKind === 'wide' &&
+      (selectedMeasure.timeSlices?.length ?? 0) === 2
+    ) {
+      return interpretationOptions.find((item) => item.id === 'start_end') ?? null;
+    }
+    return null;
+  }, [interpretationOptions, isDirectional, selectedMeasure]);
+
   const projection = useMemo<DirectionalProjection | undefined>(() => {
     if (!isDirectional || !selectedMeasure) return undefined;
     if (selectedMeasure.projectionKind === 'wide') {
@@ -600,8 +999,86 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
     };
   }, [isDirectional, selectedMeasure, selectedTimeRange]);
 
+  const applyResolutionUpdate = useCallback(
+    (
+      update: {
+        type?: AssertionType;
+        metricId?: string;
+        measureId?: string;
+        segmentId?: string;
+        timeRangeId?: string;
+        polarity?: string;
+        thresholdValue?: number;
+        rankValue?: number;
+        interpretationId?: DirectionalInterpretationId;
+      },
+      options?: { source?: 'resolution' | 'manual' },
+    ) => {
+      if (options?.source === 'resolution') {
+        narrativeResolutionRef.current = { polarity, type: assertionType };
+      }
+      if (update.type && update.type !== assertionType) {
+        handleAssertionTypeChange(update.type);
+      }
+      if (typeof update.metricId === 'string') setMetricId(update.metricId);
+      if (typeof update.measureId === 'string') setMeasureId(update.measureId);
+      if (typeof update.segmentId === 'string') setSegmentId(update.segmentId);
+      if (typeof update.timeRangeId === 'string') setTimeRangeId(update.timeRangeId);
+      if (typeof update.polarity === 'string') setPolarity(update.polarity);
+      if (Number.isFinite(update.thresholdValue ?? NaN)) {
+        setThresholdValue(String(update.thresholdValue));
+      }
+      if (Number.isFinite(update.rankValue ?? NaN)) {
+        setRankValue(String(update.rankValue));
+      }
+      if (typeof update.interpretationId === 'string') {
+        setInterpretationId(update.interpretationId);
+      }
+    },
+    [assertionType, handleAssertionTypeChange, polarity],
+  );
+
+  const parsedThreshold = Number.isFinite(Number(thresholdValue))
+    ? Number(thresholdValue)
+    : NaN;
+  const parsedRank = Number.isFinite(Number(rankValue)) ? Number(rankValue) : NaN;
+
+  useEffect(() => {
+    const pending = narrativeResolutionRef.current;
+    if (!pending) return;
+    narrativeResolutionRef.current = null;
+    if (!pending.polarity || !polarity || pending.polarity === polarity) return;
+    const segmentLabel = selectedSegment?.label ?? matchedSegments[0]?.label;
+    const proposal = buildNarrativeUpdateText({
+      type: assertionType || 'directional',
+      polarity,
+      measureLabel: selectedMeasure?.label,
+      metricLabel: selectedMetric?.label,
+      segmentLabel,
+      timeRangeLabel: selectedTimeRange?.label,
+      interpretation: selectedInterpretation,
+      thresholdValue: Number.isFinite(parsedThreshold) ? parsedThreshold : undefined,
+      rankValue: Number.isFinite(parsedRank) ? parsedRank : undefined,
+    });
+    if (!proposal) return;
+    setNarrativeProposalText(proposal);
+    setNarrativeDraftText(proposal);
+    setNarrativeUpdateMode('accept');
+  }, [
+    assertionType,
+    matchedSegments,
+    parsedRank,
+    parsedThreshold,
+    polarity,
+    selectedInterpretation,
+    selectedMeasure?.label,
+    selectedMetric?.label,
+    selectedSegment?.label,
+    selectedTimeRange?.label,
+  ]);
+
   const intentSuggestions = useMemo(() => {
-    if (!hasDraft || !draftText) return null;
+    if (!hasDraft || !draftText || hasMultipleEntities || hasMultipleSentences) return null;
     const suggestedType = inferAssertionType(draftText);
     const suggestedPolarity = suggestedType
       ? inferPolarity(draftText, suggestedType)
@@ -626,11 +1103,63 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
     activeSourceBlockId,
     draftText,
     hasDraft,
+    hasMultipleEntities,
+    hasMultipleSentences,
     measureOptions,
     metricOptions,
     scopedSegments,
     scopedTimeRanges,
   ]);
+
+  const allowFieldEdits = !isReadOnly && (!hasDraft || draftEditMode);
+  const isReviewMode = !allowFieldEdits;
+
+  const intentStates = useMemo(() => {
+    if (!intentSuggestions) return null;
+    const allowMeasureSuggestion =
+      assertionType === 'directional' ||
+      (assertionType === '' && intentSuggestions.suggestedType === 'directional');
+    const allowMetricSuggestion =
+      assertionType !== 'directional' &&
+      !(assertionType === '' && intentSuggestions.suggestedType === 'directional');
+    const allowPolaritySuggestion =
+      !assertionType || assertionType === intentSuggestions.suggestedType;
+    const allowTimeRangeSuggestion =
+      !isDirectional || selectedMeasure?.projectionKind !== 'wide';
+
+    return {
+      suggestedType: resolveSuggestionState(assertionType, intentSuggestions.suggestedType),
+      suggestedPolarity: allowPolaritySuggestion
+        ? resolveSuggestionState(polarity, intentSuggestions.suggestedPolarity)
+        : 'hidden',
+      suggestedMeasure: allowMeasureSuggestion
+        ? resolveSuggestionState(measureId, intentSuggestions.suggestedMeasure?.id)
+        : 'hidden',
+      suggestedMetric: allowMetricSuggestion
+        ? resolveSuggestionState(metricId, intentSuggestions.suggestedMetric?.id)
+        : 'hidden',
+      suggestedSegment: resolveSuggestionState(segmentId, intentSuggestions.suggestedSegment?.id),
+      suggestedTimeRange: allowTimeRangeSuggestion
+        ? resolveSuggestionState(timeRangeId, intentSuggestions.suggestedTimeRange?.id)
+        : 'hidden',
+    };
+  }, [
+    assertionType,
+    intentSuggestions,
+    isDirectional,
+    measureId,
+    metricId,
+    polarity,
+    segmentId,
+    selectedMeasure?.projectionKind,
+    timeRangeId,
+  ]);
+
+  const hasVisibleIntentSuggestions = Boolean(
+    allowFieldEdits &&
+      intentStates &&
+      Object.values(intentStates).some((state) => state !== 'hidden'),
+  );
 
   const directionalPreview = useMemo(() => {
     if (
@@ -639,6 +1168,7 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
       !selectedMeasure ||
       !selectedInterpretation ||
       !polarity ||
+      hasMultipleSentences ||
       !statementText?.trim()
     ) {
       return null;
@@ -654,6 +1184,7 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
     });
   }, [
     assertionType,
+    hasMultipleSentences,
     isDirectional,
     onPreviewDirectional,
     polarity,
@@ -680,14 +1211,185 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
     timeRangeId,
   ]);
 
-  const hasScopeSources = scopedSegments.length > 0 || scopedTimeRanges.length > 0;
-  const hasScopeSelection =
-    !hasScopeSources ||
-    Boolean(
-      selectedSegment ||
-        selectedTimeRange ||
-        (!selectedSegment && scopedSegments.length > 0 && scopedTimeRanges.length === 0),
+  const autoProposal = useMemo(() => {
+    if (!hasDraft || !statementText?.trim()) return null;
+    const text = statementText;
+    const hasRankCue = /\b(top|bottom|highest|lowest)\b/i.test(text);
+    const hasThresholdCue = /\b(above|below|over|under|at least|at most|>=|<=)\b/i.test(text);
+    let proposedType: AssertionType | '' = inferAssertionType(text);
+    if (!proposedType) {
+      if (hasRankCue) proposedType = 'rank';
+      else if (hasThresholdCue) proposedType = 'threshold';
+    }
+    if (!proposedType) {
+      proposedType = measureOptions.length > 0 ? 'directional' : metricOptions.length > 0 ? 'threshold' : '';
+    }
+    if (!proposedType) return null;
+
+    if (proposedType === 'directional') {
+      const measure = pickPreferredMeasure(text, measureOptions, timeRanges, segments);
+      if (!measure) return null;
+      const sourceSegments = segments.filter(
+        (segment) => segment.sourceBlockId === measure.sourceBlockId,
+      );
+      const sourceTimeRanges = timeRanges.filter(
+        (range) => range.sourceBlockId === measure.sourceBlockId,
+      );
+      const segment = pickPreferredSegment(text, sourceSegments);
+      const timeRange =
+        measure.projectionKind === 'wide' ? null : pickPreferredTimeRange(text, sourceTimeRanges);
+      const inferredInterpretation =
+        inferInterpretationFromText(text) ??
+        (measure.projectionKind === 'wide' && (measure.timeSlices?.length ?? 0) === 2
+          ? 'start_end'
+          : null) ??
+        'start_end';
+      const interpretation =
+        INTERPRETATION_OPTIONS.find((option) => option.id === inferredInterpretation) ??
+        INTERPRETATION_OPTIONS[0];
+      let proposedPolarity =
+        (inferPolarity(text, proposedType) as DirectionalPolarity | '') || '';
+      if (!proposedPolarity && onPreviewEvaluation && interpretation) {
+        const candidates: DirectionalPolarity[] = ['increase', 'decrease', 'stable'];
+        for (const candidate of candidates) {
+          const preview = onPreviewEvaluation({
+            type: proposedType,
+            measure,
+            timeRange,
+            segment,
+            polarity: candidate,
+            interpretation,
+            projection:
+              measure.projectionKind === 'wide'
+                ? { kind: 'wide', timeSlices: measure.timeSlices ?? [] }
+                : {
+                    kind: 'time_column',
+                    timeColumnName: timeRange?.columnName ?? measure.timeColumnName,
+                    timeColumnId: timeRange?.columnId ?? measure.timeColumnId,
+                  },
+            statement: text,
+          });
+          if (preview?.status === 'valid') {
+            proposedPolarity = candidate;
+            break;
+          }
+        }
+      }
+      if (!proposedPolarity) proposedPolarity = 'increase';
+      return {
+        type: proposedType,
+        measure,
+        segment,
+        timeRange,
+        polarity: proposedPolarity,
+        interpretation,
+      };
+    }
+
+    const metric = pickPreferredMetric(text, metricOptions, segments);
+    if (!metric) return null;
+    const sourceSegments = segments.filter(
+      (segment) => segment.sourceBlockId === metric.sourceBlockId,
     );
+    const sourceTimeRanges = timeRanges.filter(
+      (range) => range.sourceBlockId === metric.sourceBlockId,
+    );
+    const segment = pickPreferredSegment(text, sourceSegments);
+    const timeRange = pickPreferredTimeRange(text, sourceTimeRanges);
+    let proposedPolarity =
+      (inferPolarity(text, proposedType) as ThresholdPolarity | RankPolarity | '') || '';
+    if (!proposedPolarity) {
+      proposedPolarity = proposedType === 'rank' ? 'top' : 'above';
+    }
+    let threshold = proposedType === 'threshold' ? inferThresholdValueFromText(text) : null;
+    if (proposedType === 'threshold' && threshold === null && onPreviewEvaluation) {
+      const preview = onPreviewEvaluation({
+        type: proposedType,
+        metric,
+        timeRange,
+        segment,
+        polarity: proposedPolarity as ThresholdPolarity,
+        thresholdValue: 0,
+        statement: text,
+      });
+      threshold = extractFirstNumeric(preview?.actual ?? '') ?? null;
+    }
+    if (proposedType === 'threshold' && threshold === null) {
+      threshold = 0;
+    }
+    let rank = proposedType === 'rank' ? inferRankValueFromText(text) : null;
+    if (proposedType === 'rank' && rank === null) {
+      rank = 1;
+    }
+    return {
+      type: proposedType,
+      metric,
+      segment,
+      timeRange,
+      polarity: proposedPolarity,
+      thresholdValue: threshold ?? undefined,
+      rankValue: rank ?? undefined,
+    };
+  }, [
+    hasDraft,
+    measureOptions,
+    metricOptions,
+    onPreviewEvaluation,
+    segments,
+    statementText,
+    timeRanges,
+  ]);
+
+  useEffect(() => {
+    if (!open || !hasDraft || !autoProposal) return;
+    if (draftEditMode) return;
+    const proposalKey = [
+      draftBlockId,
+      draftNodeId,
+      autoProposal.type,
+      autoProposal.measure?.id ?? '',
+      autoProposal.metric?.id ?? '',
+      autoProposal.segment?.id ?? '',
+      autoProposal.timeRange?.id ?? '',
+      autoProposal.polarity ?? '',
+      autoProposal.interpretation?.id ?? '',
+      autoProposal.thresholdValue ?? '',
+      autoProposal.rankValue ?? '',
+    ].join('|');
+    if (autoApplyKeyRef.current === proposalKey) return;
+    autoApplyKeyRef.current = proposalKey;
+    setAssertionType(autoProposal.type);
+    if (autoProposal.type === 'directional') {
+      setMeasureId(autoProposal.measure?.id ?? '');
+      setMetricId('');
+      setInterpretationId(autoProposal.interpretation?.id ?? '');
+    } else {
+      setMetricId(autoProposal.metric?.id ?? '');
+      setMeasureId('');
+      setInterpretationId('');
+    }
+    setSegmentId(autoProposal.segment?.id ?? '');
+    setTimeRangeId(autoProposal.timeRange?.id ?? '');
+    setPolarity(autoProposal.polarity ?? '');
+    setThresholdValue(
+      Number.isFinite(autoProposal.thresholdValue ?? NaN)
+        ? String(autoProposal.thresholdValue)
+        : '',
+    );
+    setRankValue(
+      Number.isFinite(autoProposal.rankValue ?? NaN) ? String(autoProposal.rankValue) : '',
+    );
+  }, [
+    autoProposal,
+    draftBlockId,
+    draftEditMode,
+    draftNodeId,
+    hasDraft,
+    open,
+  ]);
+
+  const hasScopeSources = scopedSegments.length > 0 || scopedTimeRanges.length > 0;
+  const hasScopeSelection = true;
   const hasMetricOptions = isDirectional ? hasMeasures : metricOptions.length > 0;
   const hasMetricSelection = isDirectional ? Boolean(selectedMeasure) : Boolean(selectedMetric);
   const hasTimeContext = !isDirectional
@@ -699,11 +1401,11 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
             (selectedMeasure.projectionKind === 'time_column' &&
               scopedTimeRanges.length > 0)),
       );
+  const needsInterpretation = isDirectional && hasTimeContext && !selectedInterpretation;
+  const multiSentenceGuidance = 'Multiple sentences selected - choose one.';
+  const multiEntityGuidance =
+    "This sentence refers to multiple entities. We've prepared a single-entity binding and text update.";
 
-  const parsedThreshold = Number.isFinite(Number(thresholdValue))
-    ? Number(thresholdValue)
-    : NaN;
-  const parsedRank = Number.isFinite(Number(rankValue)) ? Number(rankValue) : NaN;
 
   const requiresThresholdValue = assertionType === 'threshold';
   const requiresRankValue = assertionType === 'rank';
@@ -715,6 +1417,70 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
     hasDirectionalDetails ||
     (requiresThresholdValue && polarity && Number.isFinite(parsedThreshold)) ||
     (requiresRankValue && polarity && Number.isFinite(parsedRank));
+
+  const multiEntityResolutionEligible =
+    hasMultipleEntities &&
+    Boolean(selectedSegment) &&
+    Boolean(assertionType) &&
+    hasMetricSelection &&
+    hasTimeContext &&
+    hasTypeSpecificValues;
+
+  useEffect(() => {
+    if (!multiEntityResolutionEligible) {
+      autoMultiEntityNarrativeRef.current = '';
+      return;
+    }
+    if (narrativeProposalText) return;
+    const key = [
+      statementText,
+      selectedSegment?.id,
+      assertionType,
+      measureId,
+      metricId,
+      polarity,
+      interpretationId,
+      timeRangeId,
+    ].join('|');
+    if (autoMultiEntityNarrativeRef.current === key) return;
+    const proposal = buildNarrativeUpdateText({
+      type: assertionType,
+      polarity,
+      measureLabel: selectedMeasure?.label,
+      metricLabel: selectedMetric?.label,
+      segmentLabel: selectedSegment?.label,
+      timeRangeLabel: selectedTimeRange?.label,
+      interpretation: selectedInterpretation,
+      thresholdValue: Number.isFinite(parsedThreshold) ? parsedThreshold : undefined,
+      rankValue: Number.isFinite(parsedRank) ? parsedRank : undefined,
+    });
+    if (!proposal) return;
+    autoMultiEntityNarrativeRef.current = key;
+    setNarrativeProposalText(proposal);
+    setNarrativeDraftText(proposal);
+    setNarrativeUpdateMode('accept');
+  }, [
+    assertionType,
+    hasMetricSelection,
+    hasMultipleEntities,
+    hasTimeContext,
+    hasTypeSpecificValues,
+    interpretationId,
+    measureId,
+    metricId,
+    narrativeProposalText,
+    parsedRank,
+    parsedThreshold,
+    polarity,
+    selectedInterpretation,
+    selectedMeasure?.label,
+    selectedMetric?.label,
+    selectedSegment?.id,
+    selectedSegment?.label,
+    selectedTimeRange?.label,
+    statementText,
+    timeRangeId,
+  ]);
 
   const logicBlocks = useMemo(() => {
     if (!assertionType || !hasScopeSelection || !hasTypeSpecificValues) {
@@ -728,6 +1494,7 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
         sourceLabel: selectedMeasure.sourceLabel,
         timeRange: selectedTimeRange,
         segment: selectedSegment,
+        hasSegmentOptions: scopedSegments.length > 0,
         polarity: polarity || undefined,
         interpretation: selectedInterpretation ?? undefined,
         projection,
@@ -740,6 +1507,7 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
       sourceLabel: selectedMetric.sourceKind === 'spreadsheet' ? 'Spreadsheet' : 'Derived table',
       timeRange: selectedTimeRange,
       segment: selectedSegment,
+      hasSegmentOptions: scopedSegments.length > 0,
       polarity: polarity || undefined,
       thresholdValue: Number.isFinite(parsedThreshold) ? parsedThreshold : undefined,
       rankValue: Number.isFinite(parsedRank) ? parsedRank : undefined,
@@ -758,6 +1526,7 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
     selectedMetric,
     selectedSegment,
     selectedTimeRange,
+    scopedSegments.length,
   ]);
 
   const displayLogicBlocks =
@@ -766,10 +1535,41 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
       ? boundAssertion.logicBlocks ?? []
       : logicBlocks;
 
+  const narrativeUpdatePayload = useMemo(() => {
+    if (!narrativeProposalText) return undefined;
+    if (narrativeUpdateMode === 'dismiss') {
+      return { mode: 'dismiss' as const, proposedText: narrativeProposalText };
+    }
+    const trimmedDraft = narrativeDraftText.trim();
+    const text =
+      narrativeUpdateMode === 'edit'
+        ? trimmedDraft || narrativeProposalText
+        : narrativeProposalText;
+    return {
+      mode: narrativeUpdateMode,
+      proposedText: narrativeProposalText,
+      text,
+    };
+  }, [narrativeDraftText, narrativeProposalText, narrativeUpdateMode]);
+
+  const logicBlocksForSave = useMemo(() => {
+    const base = displayLogicBlocks.filter((block) => block.id !== 'narrative-override');
+    if (!narrativeProposalText || narrativeUpdateMode !== 'dismiss') return base;
+    return [
+      ...base,
+      {
+        id: 'narrative-override',
+        label: 'Narrative override',
+        value: 'Narrative text diverges from logic',
+      },
+    ];
+  }, [displayLogicBlocks, narrativeProposalText, narrativeUpdateMode]);
+
   const liveEvaluation = useMemo(() => {
     if (isReadOnly || !onPreviewEvaluation || !assertionType || !statementText?.trim()) {
       return null;
     }
+    if (hasMultipleSentences) return null;
     if (isDirectional) {
       if (!selectedMeasure || !polarity) return null;
     } else if (!selectedMetric) {
@@ -777,23 +1577,26 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
     }
     if (requiresThresholdValue && !Number.isFinite(parsedThreshold)) return null;
     if (requiresRankValue && !Number.isFinite(parsedRank)) return null;
-    return onPreviewEvaluation({
-      type: assertionType,
-      metric: isDirectional ? null : selectedMetric,
-      measure: isDirectional ? selectedMeasure : null,
-      timeRange: selectedTimeRange,
-      segment: selectedSegment,
-      polarity: polarity || undefined,
-      thresholdValue: Number.isFinite(parsedThreshold) ? parsedThreshold : undefined,
-      rankValue: Number.isFinite(parsedRank) ? parsedRank : undefined,
-      interpretation: selectedInterpretation ?? undefined,
-      projection,
-      statement: statementText,
-      logicBlocks: displayLogicBlocks,
-    });
-  }, [
-    assertionType,
-    displayLogicBlocks,
+      return onPreviewEvaluation({
+        type: assertionType,
+        metric: isDirectional ? null : selectedMetric,
+        measure: isDirectional ? selectedMeasure : null,
+        timeRange: selectedTimeRange,
+        segment: selectedSegment,
+        polarity: polarity || undefined,
+        thresholdValue: Number.isFinite(parsedThreshold) ? parsedThreshold : undefined,
+        rankValue: Number.isFinite(parsedRank) ? parsedRank : undefined,
+        interpretation: selectedInterpretation ?? undefined,
+        projection,
+        statement: statementText,
+        logicBlocks: displayLogicBlocks,
+        assertionId: boundAssertion?.id ?? null,
+      });
+    }, [
+      assertionType,
+      boundAssertion?.id,
+      displayLogicBlocks,
+    hasMultipleSentences,
     isDirectional,
     isReadOnly,
     onPreviewEvaluation,
@@ -811,6 +1614,9 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
     statementText,
   ]);
 
+  const multiEntityResolutionReady =
+    hasMultipleEntities && Boolean(selectedSegment) && Boolean(narrativeProposalText);
+
   const canConfirm =
     Boolean(assertionType) &&
     hasMetricSelection &&
@@ -819,12 +1625,31 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
     hasScopeSelection &&
     hasTypeSpecificValues &&
     logicBlocks.length > 0 &&
-    hasTimeContext;
+    hasTimeContext &&
+    (!hasMultipleEntities || multiEntityResolutionReady) &&
+    !hasMultipleSentences;
 
-  const showConfirmTooltip = !canConfirm;
-  const confirmTooltipText = !hasTimeContext
-    ? 'Directional assertions need a time context. Select a measure with time data or choose another assertion type.'
-    : 'Please complete all mandatory (*) fields before confirming.';
+  const showConfirmTooltip = !canConfirm && allowFieldEdits;
+  const confirmTooltipText = hasMultipleSentences
+    ? multiSentenceGuidance
+    : hasMultipleEntities && !multiEntityResolutionReady
+      ? multiEntityGuidance
+      : !hasTimeContext
+        ? 'Choose a measure with time series data to interpret change over time.'
+        : needsInterpretation
+          ? 'Choose how to interpret change over time.'
+          : 'Please complete all mandatory (*) fields before confirming.';
+  const reviewHintText = hasMultipleSentences
+    ? multiSentenceGuidance
+    : hasMultipleEntities && !multiEntityResolutionReady
+      ? multiEntityGuidance
+      : !hasTimeContext
+        ? 'Time context is not available for this binding.'
+        : needsInterpretation
+          ? 'Interpretation is required to evaluate this statement.'
+          : !hasMetricOptions
+            ? 'No eligible data sources available for binding.'
+            : '';
 
   if (!open) return null;
 
@@ -860,6 +1685,100 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
       selectedMetric,
       selectedSegment,
       selectedTimeRange,
+    ],
+  );
+
+  const isEditingBoundAssertion = hasBoundAssertion && !isReadOnly;
+  const effectiveEvaluation = isEditingBoundAssertion ? liveEvaluation : evaluation;
+
+  useEffect(() => {
+    if (!open || !isEditingBoundAssertion || !boundAssertion || !liveEvaluation) return;
+    const resolved =
+      liveEvaluation.assertionId && liveEvaluation.assertionId === boundAssertion.id
+        ? liveEvaluation
+        : { ...liveEvaluation, assertionId: boundAssertion.id };
+    upsertEvaluationResults([resolved]);
+  }, [boundAssertion, isEditingBoundAssertion, liveEvaluation, open, upsertEvaluationResults]);
+
+  const evaluationStatusLabel = useMemo(() => {
+    if (!effectiveEvaluation) return 'Not evaluated';
+    if (effectiveEvaluation.status === 'valid') return 'Valid';
+    if (effectiveEvaluation.status === 'contradicted') return 'Contradicted';
+    if (effectiveEvaluation.status === 'insufficient_data') return 'Insufficient data';
+    return 'Not evaluated';
+  }, [effectiveEvaluation]);
+
+  const preparedBindingDetails = useMemo(
+    () => [
+      {
+        label: 'Assertion type',
+        value: assertionType || 'Not resolved',
+      },
+      {
+        label: isDirectional ? 'Measure' : 'Metric',
+        value: isDirectional
+          ? selectedMeasure?.label ?? 'Not resolved'
+          : selectedMetric?.label ?? 'Not resolved',
+      },
+      {
+        label: 'Scope',
+        value: selectedSegment?.label ?? 'All segments',
+      },
+      {
+        label: 'Time range',
+        value: selectedTimeRange?.label ?? 'Latest period',
+      },
+      ...(isDirectional
+        ? [
+            {
+              label: 'Direction',
+              value: polarity || 'Not resolved',
+            },
+            {
+              label: 'Interpretation',
+              value: selectedInterpretation?.label ?? 'Not resolved',
+            },
+          ]
+        : assertionType === 'threshold'
+          ? [
+              {
+                label: 'Threshold',
+                value: polarity || 'Not resolved',
+              },
+              {
+                label: 'Value',
+                value: Number.isFinite(parsedThreshold) ? String(parsedThreshold) : 'Not resolved',
+              },
+            ]
+          : assertionType === 'rank'
+            ? [
+                {
+                  label: 'Rank',
+                  value: polarity || 'Not resolved',
+                },
+                {
+                  label: 'Position',
+                  value: Number.isFinite(parsedRank) ? String(parsedRank) : 'Not resolved',
+                },
+              ]
+            : []),
+      {
+        label: 'Evaluation',
+        value: evaluationStatusLabel,
+      },
+    ],
+    [
+      assertionType,
+      evaluationStatusLabel,
+      isDirectional,
+      parsedRank,
+      parsedThreshold,
+      polarity,
+      selectedInterpretation?.label,
+      selectedMeasure?.label,
+      selectedMetric?.label,
+      selectedSegment?.label,
+      selectedTimeRange?.label,
     ],
   );
 
@@ -919,29 +1838,260 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
     selectedTimeRange,
   ]);
 
-  const isEditingBoundAssertion = hasBoundAssertion && !isReadOnly;
-  const effectiveEvaluation = isEditingBoundAssertion ? liveEvaluation : evaluation;
-  const showContradictionDetails = isEditingBoundAssertion
-    ? effectiveEvaluation?.status === 'contradicted'
-    : boundAssertion?.status === 'CONTRADICTED' && effectiveEvaluation;
+  const crossBlockContradictions = useMemo(
+    () => (boundAssertion ? getCrossBlockContradictionsForAssertion(boundAssertion.id) : []),
+    [boundAssertion],
+  );
+
+  const hasCrossBlockContradiction = crossBlockContradictions.length > 0;
+  const hasEvaluationContradiction = effectiveEvaluation?.status === 'contradicted';
+  const showContradictionDetails =
+    hasEvaluationContradiction ||
+    (!isEditingBoundAssertion &&
+      (hasCrossBlockContradiction || boundAssertion?.status === 'CONTRADICTED'));
+  const crossBlockExplanation = crossBlockContradictions[0]?.explanation ?? '';
   const contradictionExpected =
-    effectiveEvaluation?.expected ?? 'Expected condition unavailable.';
+    effectiveEvaluation?.expected ??
+    (crossBlockExplanation ? 'Conflict detected across assertions.' : 'Expected condition unavailable.');
   const contradictionActual =
-    effectiveEvaluation?.actual ?? 'Observed values unavailable.';
+    effectiveEvaluation?.actual ?? (crossBlockExplanation || 'Observed values unavailable.');
   const contradictionExplanation =
-    effectiveEvaluation?.status === 'contradicted'
+    hasEvaluationContradiction
       ? effectiveEvaluation.explanation
-      : 'This statement conflicts with another bound assertion.';
+      : crossBlockExplanation || 'This statement conflicts with another bound assertion.';
   const showInsufficientDetails =
     effectiveEvaluation?.status === 'insufficient_data';
+  const insufficientDetail =
+    effectiveEvaluation?.status === 'insufficient_data'
+      ? isDirectional
+        ? 'Choose a measure with time series data and an interpretation to evaluate this statement.'
+        : effectiveEvaluation.explanation ?? 'Insufficient data to evaluate this assertion.'
+      : '';
+  const resolutionProposals = useMemo<ResolutionProposal[]>(() => {
+    if (!showContradictionDetails) return [];
+    if (!statementText?.trim() || !assertionType) return [];
+
+    const proposals: ResolutionProposal[] = [];
+    const basePayload = {
+      type: assertionType,
+      metric: isDirectional ? null : selectedMetric,
+      measure: isDirectional ? selectedMeasure : null,
+      timeRange: selectedTimeRange,
+      segment: selectedSegment,
+      polarity: polarity || undefined,
+      thresholdValue: Number.isFinite(parsedThreshold) ? parsedThreshold : undefined,
+      rankValue: Number.isFinite(parsedRank) ? parsedRank : undefined,
+      interpretation: selectedInterpretation ?? undefined,
+      projection,
+      statement: statementText,
+      logicBlocks: displayLogicBlocks,
+      assertionId: boundAssertion?.id ?? null,
+    };
+    const evaluateWith = (override: Partial<typeof basePayload>) =>
+      onPreviewEvaluation ? onPreviewEvaluation({ ...basePayload, ...override }) : null;
+
+    const pushProposal = (proposal: ResolutionProposal) => {
+      if (proposals.some((item) => item.id === proposal.id)) return;
+      proposals.push(proposal);
+    };
+
+    if (assertionType === 'directional') {
+      const currentPolarity = polarity as DirectionalPolarity | '';
+      const polarityOptions: DirectionalPolarity[] = ['increase', 'decrease', 'stable'];
+      polarityOptions
+        .filter((option) => option !== currentPolarity)
+        .forEach((option) => {
+          const preview = evaluateWith({ polarity: option });
+          if (preview?.status !== 'valid' && onPreviewEvaluation) return;
+          pushProposal({
+            id: `direction-${option}`,
+            title: `Switch direction to ${option}`,
+            summary: preview?.explanation ?? 'Aligns the statement with observed direction.',
+            changes: [`Direction: ${currentPolarity || 'unset'} -> ${option}`],
+            apply: () => applyResolutionUpdate({ polarity: option }, { source: 'resolution' }),
+          });
+        });
+      const interpretationCandidates = interpretationOptions
+        .map((option) => option.id)
+        .filter((id) => id !== selectedInterpretation?.id);
+      interpretationCandidates.forEach((candidate) => {
+        const preview = evaluateWith({
+          interpretation: interpretationOptions.find((option) => option.id === candidate),
+        });
+        if (preview?.status !== 'valid' && onPreviewEvaluation) return;
+        const nextOption =
+          interpretationOptions.find((option) => option.id === candidate) ??
+          interpretationOptions[0];
+        if (!nextOption) return;
+          pushProposal({
+            id: `interpretation-${candidate}`,
+            title: `Use interpretation: ${nextOption.label}`,
+            summary: preview?.explanation ?? 'Re-evaluates the trend with a different interpretation.',
+            changes: [
+              `Interpretation: ${selectedInterpretation?.label ?? 'unset'} -> ${nextOption.label}`,
+            ],
+            apply: () =>
+              applyResolutionUpdate({ interpretationId: nextOption.id }, { source: 'resolution' }),
+          });
+        });
+      }
+
+    if (assertionType === 'threshold') {
+      const currentPolarity = polarity as ThresholdPolarity | '';
+      const flipped = currentPolarity === 'above' ? 'below' : 'above';
+      const preview = evaluateWith({ polarity: flipped });
+      if (!onPreviewEvaluation || preview?.status === 'valid') {
+        pushProposal({
+          id: `threshold-${flipped}`,
+          title: `Flip threshold to ${flipped}`,
+          summary: preview?.explanation ?? 'Aligns the threshold direction with observed value.',
+          changes: [`Threshold: ${currentPolarity || 'unset'} -> ${flipped}`],
+          apply: () => applyResolutionUpdate({ polarity: flipped }, { source: 'resolution' }),
+        });
+      }
+      const observedValue = extractFirstNumeric(effectiveEvaluation?.actual ?? '');
+      if (Number.isFinite(observedValue ?? NaN)) {
+        const nextValue = observedValue as number;
+        if (!Number.isFinite(parsedThreshold) || parsedThreshold !== nextValue) {
+          pushProposal({
+            id: `threshold-value-${nextValue}`,
+            title: 'Use observed value as threshold',
+            summary: 'Updates the threshold to match the latest observed value.',
+            changes: [
+              `Value: ${Number.isFinite(parsedThreshold) ? parsedThreshold : 'unset'} -> ${nextValue}`,
+            ],
+            apply: () =>
+              applyResolutionUpdate({ thresholdValue: nextValue }, { source: 'resolution' }),
+          });
+        }
+      }
+    }
+
+    if (assertionType === 'rank') {
+      const currentPolarity = polarity as RankPolarity | '';
+      const flipped = currentPolarity === 'top' ? 'bottom' : 'top';
+      const preview = evaluateWith({ polarity: flipped });
+      if (!onPreviewEvaluation || preview?.status === 'valid') {
+        pushProposal({
+          id: `rank-${flipped}`,
+          title: `Switch to ${flipped} rank`,
+          summary: preview?.explanation ?? 'Aligns the rank direction with observed order.',
+          changes: [`Rank: ${currentPolarity || 'unset'} -> ${flipped}`],
+          apply: () => applyResolutionUpdate({ polarity: flipped }, { source: 'resolution' }),
+        });
+      }
+      const rankMatch = effectiveEvaluation?.actual?.match(/\b(\d+)\s+of\s+(\d+)\b/i);
+      if (rankMatch) {
+        const observedRank = Number(rankMatch[1]);
+        if (Number.isFinite(observedRank) && observedRank !== parsedRank) {
+          pushProposal({
+            id: `rank-value-${observedRank}`,
+            title: `Use observed rank (${observedRank})`,
+            summary: 'Updates the rank value to match observed position.',
+            changes: [
+              `Position: ${Number.isFinite(parsedRank) ? parsedRank : 'unset'} -> ${observedRank}`,
+            ],
+            apply: () =>
+              applyResolutionUpdate({ rankValue: observedRank }, { source: 'resolution' }),
+          });
+        }
+      }
+    }
+
+    if (proposals.length === 0 && hasCrossBlockContradiction && polarity) {
+      if (assertionType === 'directional') {
+        const flipped =
+          polarity === 'increase' ? 'decrease' : polarity === 'decrease' ? 'increase' : 'increase';
+        pushProposal({
+          id: `cross-block-${flipped}`,
+          title: `Align direction (${flipped})`,
+          summary: 'Updates direction to resolve the cross-assertion conflict.',
+          changes: [`Direction: ${polarity} -> ${flipped}`],
+          apply: () => applyResolutionUpdate({ polarity: flipped }, { source: 'resolution' }),
+        });
+      }
+      if (assertionType === 'threshold') {
+        const flipped = polarity === 'above' ? 'below' : 'above';
+        pushProposal({
+          id: `cross-block-threshold-${flipped}`,
+          title: `Align threshold (${flipped})`,
+          summary: 'Updates the threshold direction to resolve the conflict.',
+          changes: [`Threshold: ${polarity} -> ${flipped}`],
+          apply: () => applyResolutionUpdate({ polarity: flipped }, { source: 'resolution' }),
+        });
+      }
+      if (assertionType === 'rank') {
+        const flipped = polarity === 'top' ? 'bottom' : 'top';
+        pushProposal({
+          id: `cross-block-rank-${flipped}`,
+          title: `Align rank (${flipped})`,
+          summary: 'Updates the rank direction to resolve the conflict.',
+          changes: [`Rank: ${polarity} -> ${flipped}`],
+          apply: () => applyResolutionUpdate({ polarity: flipped }, { source: 'resolution' }),
+        });
+      }
+    }
+
+    return proposals.slice(0, 3);
+  }, [
+    applyResolutionUpdate,
+    assertionType,
+    displayLogicBlocks,
+    effectiveEvaluation?.actual,
+    hasCrossBlockContradiction,
+    isDirectional,
+    onPreviewEvaluation,
+    parsedRank,
+    parsedThreshold,
+    polarity,
+    projection,
+    selectedInterpretation,
+    selectedMetric,
+    selectedMeasure,
+    selectedSegment,
+    selectedTimeRange,
+    showContradictionDetails,
+    statementText,
+    interpretationOptions,
+  ]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!showContradictionDetails || resolutionProposals.length === 0) {
+      autoResolutionAppliedRef.current = '';
+      return;
+    }
+    const assertionKey =
+      boundAssertion?.id ?? `${draftBlockId}:${draftNodeId}:${statementText}`;
+    if (!assertionKey) return;
+    if (autoResolutionAppliedRef.current === assertionKey) return;
+    const defaultProposal = resolutionProposals[0];
+    if (!defaultProposal) return;
+    autoResolutionAppliedRef.current = assertionKey;
+    setActiveResolutionId(defaultProposal.id);
+    defaultProposal.apply();
+  }, [
+    boundAssertion?.id,
+    draftBlockId,
+    draftNodeId,
+    open,
+    resolutionProposals,
+    showContradictionDetails,
+    statementText,
+  ]);
   const contradictionRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!open || (!showContradictionDetails && !showInsufficientDetails)) return;
+    if (!open) return;
+    if (narrativeProposalText && narrativeRef.current) {
+      narrativeRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (!showContradictionDetails && !showInsufficientDetails) return;
     if (contradictionRef.current) {
       contradictionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-  }, [open, showContradictionDetails, showInsufficientDetails]);
+  }, [narrativeProposalText, open, showContradictionDetails, showInsufficientDetails]);
 
   return (
     <aside className="assertion-binding-panel" role="complementary" aria-label="Assertion binding">
@@ -976,7 +2126,54 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
             This sentence is now governed by logic.
           </p>
         </section>
-        {hasDraft && intentSuggestions && !isReadOnly ? (
+        {hasMultipleSentences && hasDraft && allowFieldEdits ? (
+          <section className="assertion-binding-panel__section">
+            <p className="assertion-binding-panel__warning">{multiSentenceGuidance}</p>
+            <div className="assertion-binding-panel__sentence-options">
+              {sentenceChoices.map((choice, index) => (
+                <div key={`${choice.start}-${choice.end}`} className="assertion-binding-panel__sentence-row">
+                  <button
+                    type="button"
+                    className="assertion-binding-panel__sentence-option"
+                    onClick={() => handleSentenceChoice(choice)}
+                  >
+                    {formatSentenceChoiceLabel(index)}
+                  </button>
+                  <span className="assertion-binding-panel__sentence-snippet">
+                    {choice.text}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
+        {hasMultipleEntities && !multiEntityResolutionReady ? (
+          <section className="assertion-binding-panel__section">
+            <p className="assertion-binding-panel__warning">{multiEntityGuidance}</p>
+          </section>
+        ) : null}
+        <section className="assertion-binding-panel__section assertion-binding-panel__review">
+          <div className="assertion-binding-panel__section-heading">
+            <span className="assertion-binding-panel__label">Prepared binding</span>
+            <span className="assertion-binding-panel__hint assertion-binding-panel__hint--minor">
+              {isReviewMode ? 'Review the AI-prepared binding and save.' : 'Editing enabled.'}
+            </span>
+          </div>
+          <div className="assertion-binding-panel__detail-group">
+            {preparedBindingDetails.map((detail) => (
+              <div key={detail.label} className="assertion-binding-panel__detail-row">
+                <span>{detail.label}</span>
+                <strong>{detail.value}</strong>
+              </div>
+            ))}
+          </div>
+          {!canConfirm && reviewHintText ? (
+            <p className="assertion-binding-panel__hint assertion-binding-panel__hint--notice">
+              {reviewHintText}
+            </p>
+          ) : null}
+        </section>
+        {hasDraft && hasVisibleIntentSuggestions && intentSuggestions && intentStates && allowFieldEdits ? (
           <section className="assertion-binding-panel__section">
             <div className="assertion-binding-panel__section-heading">
               <span className="assertion-binding-panel__label">Intent assist</span>
@@ -985,82 +2182,66 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
               </span>
             </div>
             <div className="assertion-binding-panel__detail-group">
+              {intentSuggestions.suggestedType && intentStates.suggestedType !== 'hidden' ? (
                 <div className="assertion-binding-panel__detail-row">
                   <span>Assertion type</span>
-                  <strong>
-                    {intentSuggestions.suggestedType || 'Not detected'}
-                  </strong>
-                  {intentSuggestions.suggestedType
-                    ? resolveIntentAction(intentStatus.type, () => {
-                        handleAssertionTypeChange(
-                          intentSuggestions.suggestedType as AssertionType,
-                        );
-                        markIntentApplied('type');
-                      })
-                    : null}
+                  <strong>{intentSuggestions.suggestedType}</strong>
+                  {resolveIntentAction(intentStates.suggestedType, () => {
+                    handleAssertionTypeChange(
+                      intentSuggestions.suggestedType as AssertionType,
+                    );
+                  })}
                 </div>
+              ) : null}
+              {intentSuggestions.suggestedPolarity && intentStates.suggestedPolarity !== 'hidden' ? (
                 <div className="assertion-binding-panel__detail-row">
                   <span>Direction</span>
-                  <strong>
-                    {intentSuggestions.suggestedPolarity || 'Not detected'}
-                  </strong>
-                  {intentSuggestions.suggestedPolarity
-                    ? resolveIntentAction(intentStatus.polarity, () => {
-                        setPolarity(intentSuggestions.suggestedPolarity);
-                        markIntentApplied('polarity');
-                      })
-                    : null}
+                  <strong>{intentSuggestions.suggestedPolarity}</strong>
+                  {resolveIntentAction(intentStates.suggestedPolarity, () => {
+                    setPolarity(intentSuggestions.suggestedPolarity);
+                  })}
                 </div>
+              ) : null}
+              {intentSuggestions.suggestedMeasure && intentStates.suggestedMeasure !== 'hidden' ? (
                 <div className="assertion-binding-panel__detail-row">
                   <span>Measure</span>
                   <strong>
-                    {intentSuggestions.suggestedMeasure
-                      ? formatMeasureOptionLabel(intentSuggestions.suggestedMeasure)
-                      : 'Not detected'}
+                    {formatMeasureOptionLabel(intentSuggestions.suggestedMeasure)}
                   </strong>
-                  {intentSuggestions.suggestedMeasure
-                    ? resolveIntentAction(intentStatus.measure, () => {
-                        setMeasureId(intentSuggestions.suggestedMeasure?.id ?? '');
-                        markIntentApplied('measure');
-                      })
-                    : null}
+                  {resolveIntentAction(intentStates.suggestedMeasure, () => {
+                    setMeasureId(intentSuggestions.suggestedMeasure?.id ?? '');
+                  })}
                 </div>
-                {!isDirectional ? (
-                  <div className="assertion-binding-panel__detail-row">
-                    <span>Metric</span>
-                    <strong>
-                      {intentSuggestions.suggestedMetric
-                        ? intentSuggestions.suggestedMetric.label
-                        : 'Not detected'}
-                    </strong>
-                    {intentSuggestions.suggestedMetric
-                      ? resolveIntentAction(intentStatus.metric, () => {
-                          setMetricId(intentSuggestions.suggestedMetric?.id ?? '');
-                          markIntentApplied('metric');
-                        })
-                      : null}
-                  </div>
-                ) : null}
-                {intentSuggestions.suggestedSegment ? (
-                  <div className="assertion-binding-panel__detail-row">
-                    <span>Segment</span>
-                    <strong>{intentSuggestions.suggestedSegment.label}</strong>
-                    {resolveIntentAction(intentStatus.segment, () => {
-                      setSegmentId(intentSuggestions.suggestedSegment?.id ?? '');
-                      markIntentApplied('segment');
-                    })}
-                  </div>
-                ) : null}
-                {intentSuggestions.suggestedTimeRange ? (
-                  <div className="assertion-binding-panel__detail-row">
-                    <span>Time range</span>
-                    <strong>{intentSuggestions.suggestedTimeRange.label}</strong>
-                    {resolveIntentAction(intentStatus.timeRange, () => {
-                      setTimeRangeId(intentSuggestions.suggestedTimeRange?.id ?? '');
-                      markIntentApplied('timeRange');
-                    })}
-                  </div>
-                ) : null}
+              ) : null}
+              {!isDirectional &&
+              intentSuggestions.suggestedMetric &&
+              intentStates.suggestedMetric !== 'hidden' ? (
+                <div className="assertion-binding-panel__detail-row">
+                  <span>Metric</span>
+                  <strong>{intentSuggestions.suggestedMetric.label}</strong>
+                  {resolveIntentAction(intentStates.suggestedMetric, () => {
+                    setMetricId(intentSuggestions.suggestedMetric?.id ?? '');
+                  })}
+                </div>
+              ) : null}
+              {intentSuggestions.suggestedSegment && intentStates.suggestedSegment !== 'hidden' ? (
+                <div className="assertion-binding-panel__detail-row">
+                  <span>Segment</span>
+                  <strong>{intentSuggestions.suggestedSegment.label}</strong>
+                  {resolveIntentAction(intentStates.suggestedSegment, () => {
+                    setSegmentId(intentSuggestions.suggestedSegment?.id ?? '');
+                  })}
+                </div>
+              ) : null}
+              {intentSuggestions.suggestedTimeRange && intentStates.suggestedTimeRange !== 'hidden' ? (
+                <div className="assertion-binding-panel__detail-row">
+                  <span>Time range</span>
+                  <strong>{intentSuggestions.suggestedTimeRange.label}</strong>
+                  {resolveIntentAction(intentStates.suggestedTimeRange, () => {
+                    setTimeRangeId(intentSuggestions.suggestedTimeRange?.id ?? '');
+                  })}
+                </div>
+              ) : null}
             </div>
           </section>
         ) : null}
@@ -1093,9 +2274,8 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
             value={assertionType}
             onChange={(event) => {
               handleAssertionTypeChange(event.target.value as AssertionType);
-              markIntentDismissed('type');
             }}
-            disabled={isReadOnly}
+            disabled={!allowFieldEdits}
           >
             <option value="" disabled>
               Select type
@@ -1127,9 +2307,8 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
               value={measureId}
               onChange={(event) => {
                 setMeasureId(event.target.value);
-                markIntentDismissed('measure');
               }}
-              disabled={!hasMetricOptions || isReadOnly}
+              disabled={!hasMetricOptions || !allowFieldEdits}
             >
               <option value="" disabled>
                 Select measure
@@ -1147,9 +2326,8 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
               value={metricId}
               onChange={(event) => {
                 setMetricId(event.target.value);
-                markIntentDismissed('metric');
               }}
-              disabled={!hasMetricOptions || isReadOnly}
+              disabled={!hasMetricOptions || !allowFieldEdits}
             >
               <option value="" disabled>
                 Select metric
@@ -1161,7 +2339,7 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
               ))}
             </select>
           )}
-          {!hasMetricOptions ? (
+          {allowFieldEdits && !hasMetricOptions ? (
             <p className="assertion-binding-panel__hint assertion-binding-panel__hint--notice">
               {isDirectional
                 ? 'No eligible measures found in current workspace.'
@@ -1180,11 +2358,10 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
             value={timeRangeId}
             onChange={(event) => {
               setTimeRangeId(event.target.value);
-              markIntentDismissed('timeRange');
             }}
             disabled={
               !hasMetricSelection ||
-              isReadOnly ||
+              !allowFieldEdits ||
               (isDirectional && selectedMeasure?.projectionKind === 'wide')
             }
           >
@@ -1195,12 +2372,12 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
               </option>
             ))}
           </select>
-          {isDirectional && selectedMeasure?.projectionKind === 'wide' ? (
+          {allowFieldEdits && isDirectional && selectedMeasure?.projectionKind === 'wide' ? (
             <p className="assertion-binding-panel__hint assertion-binding-panel__hint--minor">
               Time context is derived from the selected measure.
             </p>
           ) : null}
-          {hasMetricSelection && scopedTimeRanges.length === 0 ? (
+          {allowFieldEdits && hasMetricSelection && scopedTimeRanges.length === 0 ? (
             <p className="assertion-binding-panel__hint assertion-binding-panel__hint--minor">
               No time ranges available for this selection.
             </p>
@@ -1217,9 +2394,8 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
             value={segmentId}
             onChange={(event) => {
               setSegmentId(event.target.value);
-              markIntentDismissed('segment');
             }}
-            disabled={!hasMetricSelection || isReadOnly}
+            disabled={!hasMetricSelection || !allowFieldEdits}
           >
             <option value="">All segments</option>
             {segmentOptions.map((segment) => (
@@ -1228,10 +2404,10 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
               </option>
             ))}
           </select>
-          {hasMetricSelection && !hasScopeSources ? (
+          {allowFieldEdits && hasMetricSelection && !hasScopeSources ? (
             <p className="assertion-binding-panel__hint">No scope options available.</p>
           ) : null}
-          {hasMetricSelection && scopedSegments.length === 0 ? (
+          {allowFieldEdits && hasMetricSelection && scopedSegments.length === 0 ? (
             <p className="assertion-binding-panel__hint assertion-binding-panel__hint--minor">
               No segment data detected for this selection.
             </p>
@@ -1252,9 +2428,8 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
             value={polarity}
             onChange={(event) => {
               setPolarity(event.target.value);
-              markIntentDismissed('polarity');
             }}
-            disabled={isReadOnly}
+            disabled={!allowFieldEdits}
           >
               <option value="" disabled>
                 Select direction
@@ -1266,10 +2441,10 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
           </section>
         ) : null}
 
-        {assertionType === 'directional' && !hasTimeContext ? (
+        {allowFieldEdits && assertionType === 'directional' && !hasTimeContext ? (
           <section className="assertion-binding-panel__section">
             <p className="assertion-binding-panel__warning">
-              Directional assertions need a time context.
+              Choose a measure with time series data to interpret change over time.
             </p>
           </section>
         ) : null}
@@ -1289,20 +2464,34 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
               onChange={(event) =>
                 setInterpretationId(event.target.value as DirectionalInterpretationId)
               }
-              disabled={!hasTimeContext || isReadOnly}
+              disabled={!hasTimeContext || !allowFieldEdits}
             >
               <option value="" disabled>
                 Select interpretation
               </option>
-              {interpretationOptions.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
+              {interpretationOptions.map((option) => {
+                const isRecommended = recommendedInterpretation?.id === option.id;
+                return (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                    {isRecommended ? ' (recommended)' : ''}
+                  </option>
+                );
+              })}
             </select>
-            {!hasTimeContext ? (
+            {allowFieldEdits && !hasTimeContext ? (
               <p className="assertion-binding-panel__hint assertion-binding-panel__hint--minor">
-                No time context is available for this measure.
+                Select a measure that includes time series data to enable interpretation.
+              </p>
+            ) : null}
+            {allowFieldEdits && recommendedInterpretation && hasTimeContext && !selectedInterpretation ? (
+              <p className="assertion-binding-panel__hint assertion-binding-panel__hint--minor">
+                Recommended: {recommendedInterpretation.label}
+              </p>
+            ) : null}
+            {allowFieldEdits && needsInterpretation ? (
+              <p className="assertion-binding-panel__hint assertion-binding-panel__hint--minor">
+                Choose how to interpret change over time.
               </p>
             ) : null}
           </section>
@@ -1342,9 +2531,8 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
                 value={polarity}
                 onChange={(event) => {
                   setPolarity(event.target.value);
-                  markIntentDismissed('polarity');
                 }}
-                disabled={isReadOnly}
+                disabled={!allowFieldEdits}
               >
                 <option value="" disabled>
                   Select polarity
@@ -1358,7 +2546,7 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
                 placeholder="Value"
                 value={thresholdValue}
                 onChange={(event) => setThresholdValue(event.target.value)}
-                disabled={isReadOnly}
+                disabled={!allowFieldEdits}
               />
             </div>
           </section>
@@ -1379,9 +2567,8 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
                 value={polarity}
                 onChange={(event) => {
                   setPolarity(event.target.value);
-                  markIntentDismissed('polarity');
                 }}
-                disabled={isReadOnly}
+                disabled={!allowFieldEdits}
               >
                 <option value="" disabled>
                   Select rank
@@ -1396,7 +2583,7 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
                 placeholder="Position"
                 value={rankValue}
                 onChange={(event) => setRankValue(event.target.value)}
-                disabled={isReadOnly}
+                disabled={!allowFieldEdits}
               />
             </div>
           </section>
@@ -1408,12 +2595,14 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
             <p className="assertion-binding-panel__logic-headline">
               {logicPreviewText}
             </p>
-            {displayLogicBlocks.length === 0 ? (
+            {logicBlocksForSave.length === 0 ? (
               <p className="assertion-binding-panel__hint assertion-binding-panel__hint--minor">
-                Fine-tune the measure, segment, and time range above to build a logic statement.
+                {allowFieldEdits
+                  ? 'Fine-tune the measure, segment, and time range above to build a logic statement.'
+                  : 'Logic preview pending.'}
               </p>
             ) : (
-              displayLogicBlocks.map((block) => (
+              logicBlocksForSave.map((block) => (
                 <div key={block.id} className="assertion-binding-panel__preview-row">
                   <span>{block.label}</span>
                   <strong>{block.value}</strong>
@@ -1451,6 +2640,127 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
             </p>
           </section>
         ) : null}
+        {showContradictionDetails && resolutionProposals.length > 0 ? (
+          <section className="assertion-binding-panel__section assertion-binding-panel__resolution">
+            <div className="assertion-binding-panel__section-heading">
+              <span className="assertion-binding-panel__label">Resolution proposals</span>
+              <span className="assertion-binding-panel__hint assertion-binding-panel__hint--minor">
+                AI prepared fixes. Review and save.
+              </span>
+            </div>
+            <div className="assertion-binding-panel__proposal-list">
+              {resolutionProposals.map((proposal) => {
+                const isActive = proposal.id === activeResolutionId;
+                return (
+                  <button
+                    key={proposal.id}
+                    type="button"
+                    className="assertion-binding-panel__proposal-card"
+                    data-active={isActive}
+                    onClick={() => {
+                      setActiveResolutionId(proposal.id);
+                      proposal.apply();
+                    }}
+                  >
+                    <div className="assertion-binding-panel__proposal-header">
+                      <strong>{proposal.title}</strong>
+                      {isActive ? (
+                        <span className="assertion-binding-panel__intent-applied">Applied</span>
+                      ) : null}
+                    </div>
+                    <p className="assertion-binding-panel__proposal-summary">
+                      {proposal.summary}
+                    </p>
+                    {proposal.changes.map((change) => (
+                      <span key={change} className="assertion-binding-panel__proposal-change">
+                        {change}
+                      </span>
+                    ))}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
+        {narrativeProposalText ? (
+          <section
+            ref={narrativeRef}
+            className="assertion-binding-panel__section assertion-binding-panel__narrative assertion-binding-panel__narrative--prominent"
+          >
+            <div className="assertion-binding-panel__section-heading">
+              <span className="assertion-binding-panel__label">Proposed sentence update</span>
+              <span className="assertion-binding-panel__hint assertion-binding-panel__hint--minor">
+                AI-prepared. Aligns the sentence with the binding.
+              </span>
+            </div>
+            <div className="assertion-binding-panel__narrative-preview">
+              {narrativeUpdateMode === 'edit' ? (
+                <textarea
+                  className="assertion-binding-panel__textarea"
+                  value={narrativeDraftText}
+                  onChange={(event) => setNarrativeDraftText(event.target.value)}
+                />
+              ) : (
+                <p>{narrativeProposalText}</p>
+              )}
+            </div>
+            <div className="assertion-binding-panel__narrative-actions">
+              <label className="assertion-binding-panel__option">
+                <input
+                  type="radio"
+                  name="narrative-update"
+                  value="accept"
+                  checked={narrativeUpdateMode === 'accept'}
+                  onChange={() => setNarrativeUpdateMode('accept')}
+                />
+                Accept
+              </label>
+              <label className="assertion-binding-panel__option">
+                <input
+                  type="radio"
+                  name="narrative-update"
+                  value="edit"
+                  checked={narrativeUpdateMode === 'edit'}
+                  onChange={() => setNarrativeUpdateMode('edit')}
+                />
+                Edit
+              </label>
+              <label className="assertion-binding-panel__option">
+                <input
+                  type="radio"
+                  name="narrative-update"
+                  value="dismiss"
+                  checked={narrativeUpdateMode === 'dismiss'}
+                  onChange={() => setNarrativeUpdateMode('dismiss')}
+                />
+                Dismiss
+              </label>
+            </div>
+            {narrativeUpdateMode === 'dismiss' ? (
+              <p className="assertion-binding-panel__warning">
+                Dismissing keeps the sentence unchanged and records a narrative override.
+              </p>
+            ) : null}
+          </section>
+        ) : null}
+        {sentenceRebindWarning ? (
+          <section className="assertion-binding-panel__section">
+            <div className="assertion-binding-panel__warning-row">
+              <p className="assertion-binding-panel__warning">
+                {sentenceRebindWarning.message}
+              </p>
+              {sentenceRebindWarning.onLocate ? (
+                <button
+                  type="button"
+                  className="assertion-binding-panel__warning-action"
+                  onClick={() => sentenceRebindWarning.onLocate?.()}
+                >
+                  Locate sentence
+                </button>
+              ) : null}
+            </div>
+          </section>
+        ) : null}
         {showInsufficientDetails ? (
           <section
             ref={!showContradictionDetails ? contradictionRef : undefined}
@@ -1459,12 +2769,11 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
             <div className="assertion-binding-panel__section-heading">
               <span className="assertion-binding-panel__label">Insufficient data</span>
               <span className="assertion-binding-panel__hint assertion-binding-panel__hint--minor">
-                Directional assertions need a time context.
+                Add a time comparison to evaluate this directional statement.
               </span>
             </div>
             <p className="assertion-binding-panel__hint assertion-binding-panel__hint--notice">
-              {evaluation?.explanation ??
-                'Insufficient data to evaluate directional change (requires at least two time-ordered values).'}
+              {insufficientDetail}
             </p>
           </section>
         ) : null}
@@ -1477,61 +2786,57 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
         >
           {isReadOnly ? 'Close' : 'Cancel'}
         </button>
-        {isReadOnly ? (
+        {hasBoundAssertion && isReadOnly ? (
+          <button
+            type="button"
+            className="assertion-binding-panel__ghost"
+            onClick={() => {
+              onRequestEdit?.();
+            }}
+          >
+            Edit
+          </button>
+        ) : null}
+        <div className="assertion-binding-panel__confirm-wrap">
           <button
             type="button"
             className="assertion-binding-panel__confirm"
-            onClick={() => onRequestEdit?.()}
+            onClick={() => {
+              if (isReadOnly) {
+                onCancel();
+                return;
+              }
+              if (!canConfirm || !assertionType) return;
+              onConfirm({
+                type: assertionType,
+                metric: isDirectional ? null : selectedMetric,
+                measure: isDirectional ? selectedMeasure : null,
+                timeRange: selectedTimeRange,
+                segment: selectedSegment,
+                polarity: polarity || undefined,
+                thresholdValue: Number.isFinite(parsedThreshold) ? parsedThreshold : undefined,
+                rankValue: Number.isFinite(parsedRank) ? parsedRank : undefined,
+                interpretation: selectedInterpretation ?? undefined,
+                projection,
+                logicBlocks: logicBlocksForSave,
+                narrativeUpdate: narrativeUpdatePayload,
+              });
+            }}
+            disabled={isReadOnly ? false : !canConfirm}
+            aria-describedby={showConfirmTooltip ? 'assertion-confirm-tooltip' : undefined}
           >
-            Edit Assertion
+            Save Assertion
           </button>
-        ) : (
-          <div className="assertion-binding-panel__confirm-wrap">
-            <button
-              type="button"
-              className="assertion-binding-panel__confirm"
-              onClick={() => {
-                if (!canConfirm || !assertionType) return;
-                onConfirm({
-                  type: assertionType,
-                  metric: isDirectional ? null : selectedMetric,
-                  measure: isDirectional ? selectedMeasure : null,
-                  timeRange: selectedTimeRange,
-                  segment: selectedSegment,
-                  polarity: polarity || undefined,
-                  thresholdValue: Number.isFinite(parsedThreshold) ? parsedThreshold : undefined,
-                  rankValue: Number.isFinite(parsedRank) ? parsedRank : undefined,
-                  interpretation: selectedInterpretation ?? undefined,
-                  projection,
-                  logicBlocks: displayLogicBlocks,
-                });
-              }}
-              disabled={!canConfirm}
-              aria-describedby={showConfirmTooltip ? 'assertion-confirm-tooltip' : undefined}
+          {showConfirmTooltip ? (
+            <span
+              id="assertion-confirm-tooltip"
+              role="tooltip"
+              className="assertion-binding-panel__tooltip"
             >
-              {hasBoundAssertion ? 'Save Assertion' : 'Confirm Assertion'}
-            </button>
-            {showConfirmTooltip ? (
-              <span
-                id="assertion-confirm-tooltip"
-                role="tooltip"
-                className="assertion-binding-panel__tooltip"
-              >
-                {!hasTimeContext ? (
-                  confirmTooltipText
-                ) : (
-                  <>
-                    Please complete all mandatory{' '}
-                    (
-                    <span className="assertion-binding-panel__tooltip-asterisk">*</span>
-                    )
-                    {' '}fields before confirming.
-                  </>
-                )}
-              </span>
-            ) : null}
-          </div>
-        )}
+              {confirmTooltipText}
+            </span>
+          ) : null}
+        </div>
       </div>
     </aside>
   );

@@ -166,6 +166,172 @@ Bypass integrity rules
 Modify data or narrative without explicit approval
 
 AI is silent by default.
+4.1 AI UNDER-THE-HOOD EXECUTION (NEW · LOCKED · NON-NEGOTIABLE)
+
+This section refines how AI participates in EZWrite without violating integrity rules.
+
+Core Principle (MANDATORY)
+
+AI performs the work.
+Humans approve the result.
+
+The user experience MUST follow this invariant:
+
+Prepare → Review → Confirm
+NOT
+Configure → Choose → Bind → Debug
+
+AI RESPONSIBILITIES (MANDATORY)
+
+AI MUST proactively perform all preparatory work required for correctness, including but not limited to:
+
+Parsing narrative intent
+
+Proposing assertion type
+
+Proposing metric bindings
+
+Proposing entity scope
+
+Proposing time interpretation
+
+Proposing normalization / projection logic
+
+Detecting contradictions
+
+Proposing resolution paths
+
+AI is expected to assemble a complete, internally consistent candidate binding before the user sees anything.
+
+HUMAN RESPONSIBILITIES (STRICTLY LIMITED)
+
+The user may ONLY be asked to:
+
+Review AI-prepared results
+
+Confirm or reject AI proposals
+
+Approve a suggested resolution
+
+Provide justification only when overriding
+
+The user MUST NOT be required to:
+
+Select between raw schema fields
+
+Understand metric derivations
+
+Choose time axes manually
+
+Debug contradictions
+
+Click through multi-step binding flows
+
+Fill forms to “make the system work”
+
+If the user is configuring instead of reviewing, the system is wrong.
+
+BINDING PANEL BEHAVIOR (LOCKED)
+
+The Assertion Binding Panel MUST operate in Review Mode by default.
+
+Required behavior:
+
+Panel opens pre-populated with AI’s best binding
+
+All fields are already resolved
+
+Logic Preview is complete and readable
+
+Any conflicts are already detected
+
+User actions allowed:
+
+Confirm / Save
+
+Edit (explicit opt-in)
+
+Override with justification
+
+There MUST be a single primary action:
+
+“Save Assertion”
+
+Secondary actions must be rare and explicit.
+
+CONTRADICTION HANDLING (LOCKED)
+
+When a contradiction is detected:
+
+The system MUST open directly in Edit / Resolution mode
+
+The AI MUST:
+
+Explain the contradiction in plain language
+
+Highlight exactly what changed
+
+Propose 1–3 safe resolution options
+
+The user MUST only:
+
+Choose a resolution
+
+Confirm
+
+The system MUST NOT:
+
+Ask the user to “figure out what went wrong”
+
+Require navigating multiple panels
+
+Require re-binding from scratch
+
+NO MULTI-CLICK FLOWS (ABSOLUTE RULE)
+
+For any core workflow (binding, resolving, exporting):
+
+One review
+
+One confirmation
+
+If more than one confirmation is required, the design is invalid.
+
+UI FAILURE CONDITION (IMPORTANT)
+
+If any feature causes the user to ask:
+
+“Why is this contradicted?”
+“What do I select here?”
+“Why do I need to choose this?”
+
+Then the implementation has failed by definition.
+
+WHAT THIS DOES NOT ALLOW (EXPLICIT)
+
+This section does NOT allow:
+
+AI asserting facts
+
+AI silently changing truth
+
+AI bypassing confirmation
+
+AI hiding logic
+
+AI resolving conflicts without approval
+
+AI prepares. Humans authorize. Logic remains inspectable.
+
+ENFORCEMENT RULE FOR CODEX
+
+If Codex is unsure whether a behavior reduces clicks without reducing integrity, it must:
+
+Reduce clicks. Preserve integrity.
+
+If both cannot be achieved simultaneously:
+
+Preserve integrity, but redesign until clicks are minimized.
 
 5) ASSERTION SYSTEM (CONSTITUTIONAL)
 Core Rule
@@ -508,7 +674,7 @@ If tempted → STOP.
 
 No broad refactors
 
-No architectural rewrites mid-phase
+No architectural rewrites mid-phase 
 
 No regressions
 

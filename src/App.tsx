@@ -11,6 +11,10 @@ import { TableOfContents } from './components/TOC/TableOfContents';
 import { useEditorStore, type Document } from './stores/editorStore';
 import { useDataStoreStore } from './stores/dataStoreStore';
 import { useAssertionStore } from './stores/assertionStore';
+import {
+  buildAssertionEvaluationKey,
+  buildAssertionScopeKey,
+} from './Services/assertionEvaluationRegistry';
 import './components/Tables/NotionTable.css';
 import { type Suggestion } from './commandPalette/suggestions/AISuggestionGenerator';
 import { TextPreviewPayload } from './ai/previewTypes';
@@ -46,6 +50,7 @@ import {
 } from './canvas/audienceVariants';
 import { SystemTopBar } from './components/SystemTopBar/SystemTopBar';
 import type { UndoRedoState } from './components/SystemTopBar/types';
+import type { Assertion } from './truth/assertions';
 
 const VariantTraceabilityReset: React.FC<{ variant: AudienceVariant }> = ({ variant }) => {
   const { closeTraceability } = useTraceabilitySurfaceController();
@@ -270,22 +275,26 @@ function App() {
   const flaggedAssertions = useMemo(
     () =>
       assertions.filter((assertion) => {
-        const evaluation = evaluationResults.get(assertion.id);
+        const evaluation = evaluationResults.get(
+          buildAssertionEvaluationKey(assertion.id, buildAssertionScopeKey(assertion)),
+        );
         return (
           evaluation?.status === 'contradicted' ||
           evaluation?.status === 'insufficient_data' ||
-          assertion.status === 'CONTRADICTED'
+          assertion.sentenceStatus === 'needs_review' ||
+          (!evaluation && assertion.status === 'CONTRADICTED')
         );
       }),
     [assertions, evaluationResults],
   );
-  const hasFlaggedAssertions = flaggedAssertions.length > 0;
-  const hasInsufficientAssertions = useMemo(
+  const flaggedCount = flaggedAssertions.length;
+  const hasFlaggedAssertions = flaggedCount > 0;
+  const integrityBannerDetail = useMemo(
     () =>
-      flaggedAssertions.some(
-        (assertion) => evaluationResults.get(assertion.id)?.status === 'insufficient_data',
-      ),
-    [evaluationResults, flaggedAssertions],
+      flaggedCount === 1
+        ? '1 assertion needs review before export'
+        : `${flaggedCount} assertions need review before export`,
+    [flaggedCount],
   );
 
   // Initialize DataStore when project is loaded
@@ -372,10 +381,7 @@ function App() {
   }, [assertionFilter, hasFlaggedAssertions]);
 
   const handleAssertionSelect = useCallback(
-    (
-      assertion: { id: string; textBlockId: string; status?: string },
-      mode?: 'view' | 'edit',
-    ) => {
+    (assertion: Assertion, mode?: 'view' | 'edit') => {
       if (typeof document === 'undefined') return;
       const target =
         document.querySelector<HTMLElement>(
@@ -384,47 +390,71 @@ function App() {
       document.querySelector<HTMLElement>(
         `.canvas-block[data-block-id="${assertion.textBlockId}"]`,
       );
-    if (target) {
-      target.classList.add('traceability-highlight');
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      target.focus({ preventScroll: true });
+      const evaluation = evaluationResults.get(
+        buildAssertionEvaluationKey(assertion.id, buildAssertionScopeKey(assertion)),
+      );
+      const isContradicted =
+        evaluation?.status === 'contradicted' ||
+        (!evaluation && assertion.status === 'CONTRADICTED');
+      const isInsufficient = evaluation?.status === 'insufficient_data';
+      const isUnbound = assertion.status === 'UNBOUND';
+      const needsReview = assertion.sentenceStatus === 'needs_review';
+      const shouldOpen =
+        mode === 'edit' || isContradicted || isInsufficient || isUnbound || needsReview;
+      if (!shouldOpen) {
+        const sentenceTarget =
+          target?.querySelector<HTMLElement>(
+            `.paragraph-has-assertion[data-node-id="${assertion.anchor?.nodeId ?? ''}"]`,
+          ) ?? null;
+        const highlightTarget = sentenceTarget ?? target;
+        if (highlightTarget) {
+          const highlightClass = sentenceTarget
+            ? 'assertion-sentence-highlight'
+            : 'traceability-highlight';
+          highlightTarget.classList.add(highlightClass);
+          highlightTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          if (!sentenceTarget) {
+            highlightTarget.focus({ preventScroll: true });
+          }
+          window.setTimeout(() => {
+            highlightTarget.classList.remove(highlightClass);
+          }, 1600);
+        }
+        return;
+      }
+      if (target) {
+        target.classList.add('traceability-highlight');
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.focus({ preventScroll: true });
         window.setTimeout(() => {
           target.classList.remove('traceability-highlight');
         }, 1600);
       }
-      const evaluation = evaluationResults.get(assertion.id);
-      const shouldEdit =
-        mode === 'edit' ||
-        evaluation?.status === 'contradicted' ||
-        assertion.status === 'CONTRADICTED';
       window.dispatchEvent(
         new CustomEvent('assertion-open', {
-          detail: { assertionId: assertion.id, mode: shouldEdit ? 'edit' : 'view' },
+          detail: { assertionId: assertion.id, mode: 'edit' },
         }),
       );
     },
     [evaluationResults],
   );
 
-  const handleReviewAssertions = useCallback(() => {
-    const contradicted = flaggedAssertions.find(
-      (assertion) =>
-        evaluationResults.get(assertion.id)?.status === 'contradicted' ||
-        assertion.status === 'CONTRADICTED',
+  const handleAssertionRemove = useCallback((assertion: Assertion) => {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(
+      new CustomEvent('assertion-remove', {
+        detail: { assertionId: assertion.id },
+      }),
     );
-    if (contradicted) {
-      handleAssertionSelect(contradicted, 'edit');
-      return;
-    }
-    if (flaggedAssertions.length === 1) {
-      handleAssertionSelect(flaggedAssertions[0]);
-      return;
-    }
+  }, []);
+
+  const handleReviewAssertions = useCallback(() => {
     setAssertionFilter('flagged');
     if (typeof document === 'undefined') return;
     const target = document.querySelector<HTMLElement>('#assertions-panel');
     target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [evaluationResults, flaggedAssertions, handleAssertionSelect]);
+    target?.focus({ preventScroll: true });
+  }, [setAssertionFilter]);
 
   const handleTogglePresentationSlide = useCallback((slideId: string) => {
     setRemovedSlideIds((prev) => {
@@ -846,6 +876,7 @@ const handlePresentationExport = useCallback(async (format: PresentationExportFo
             assertionFilter={assertionFilter}
             onClearAssertionFilter={() => setAssertionFilter('all')}
             onAssertionSelect={handleAssertionSelect}
+            onAssertionRemove={handleAssertionRemove}
             presentationSuggestion={{
               isVisible:
                 activeDoc?.type === 'canvas' &&
@@ -863,12 +894,19 @@ const handlePresentationExport = useCallback(async (format: PresentationExportFo
 
         <div className="flex-1 flex flex-col overflow-hidden min-w-[600px]">
           {hasFlaggedAssertions && (
-            <div className="assertion-contradiction-banner" role="status">
-              <span>
-                {hasInsufficientAssertions
-                  ? 'This document contains contradicted or insufficient-data assertions.'
-                  : 'This document contains contradicted assertions.'}
-              </span>
+            <div
+              className="assertion-contradiction-banner"
+              role="status"
+            >
+              <div className="assertion-contradiction-banner__content">
+                <span className="assertion-contradiction-banner__icon" aria-hidden="true">
+                  ℹ️
+                </span>
+                <div className="assertion-contradiction-banner__text">
+                  <strong>Integrity review required</strong>
+                  <span>{integrityBannerDetail}</span>
+                </div>
+              </div>
               <button
                 type="button"
                 className="assertion-contradiction-link"

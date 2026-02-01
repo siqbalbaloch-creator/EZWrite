@@ -221,12 +221,63 @@ const isNumericLike = (value: unknown) => {
   return /^[-+]?(\d+(\.\d+)?|\.\d+)$/.test(normalized);
 };
 
+const isDateLikeString = (value: unknown) => {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (isNumericLike(trimmed)) return false;
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed);
+};
+
+const inferDerivedSegmentColumns = (block: DerivedTableBlock) => {
+  const columns = block.resolvedData?.columns ?? block.columns ?? [];
+  const rows = block.resolvedData?.rows ?? block.rows ?? [];
+  const candidates: string[] = [];
+  columns.forEach((columnName, index) => {
+    let total = 0;
+    let numericCount = 0;
+    let dateCount = 0;
+    let hasNonNumeric = false;
+    rows.forEach((row) => {
+      const value = row?.[index];
+      if (value === null || value === undefined || value === '') return;
+      total += 1;
+      if (isNumericLike(value)) {
+        numericCount += 1;
+        return;
+      }
+      if (isDateLikeString(value)) {
+        dateCount += 1;
+        return;
+      }
+      hasNonNumeric = true;
+    });
+    if (total === 0) return;
+    if (numericCount === total) return;
+    if (dateCount / total >= 0.6) return;
+    if (hasNonNumeric) {
+      candidates.push(columnName);
+    }
+  });
+  return candidates;
+};
+
 const collectDerivedTableSegments = (
   block: DerivedTableBlock,
   limit = 25,
 ) => {
   const segments: SegmentOption[] = [];
-  const columns = block.logic?.groupBy ?? [];
+  const schemaColumns = (block.schema ?? [])
+    .filter((column) => column.type === 'category')
+    .map((column) => column.name);
+  const groupByColumns = block.logic?.groupBy ?? [];
+  const columns =
+    schemaColumns.length > 0
+      ? schemaColumns
+      : groupByColumns.length > 0
+        ? groupByColumns
+        : inferDerivedSegmentColumns(block);
   if (!columns.length) return segments;
   const resolvedColumns = block.resolvedData?.columns ?? block.columns ?? [];
   const resolvedRows = block.resolvedData?.rows ?? block.rows ?? [];

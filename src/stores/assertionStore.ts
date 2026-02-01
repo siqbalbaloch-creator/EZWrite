@@ -8,6 +8,7 @@ import type {
   DirectionalPolarity,
 } from '../truth/assertions';
 import type { AssertionEvaluationResult } from '../Services/assertionEvaluationRegistry';
+import { buildAssertionEvaluationKey } from '../Services/assertionEvaluationRegistry';
 import { getContradictedAssertionIds } from '../Services/assertionEvaluationRegistry';
 
 type AssertionStore = {
@@ -19,15 +20,30 @@ type AssertionStore = {
   getAssertion: (id: string) => Assertion | null;
   getAssertionsForBlock: (blockId: string) => Assertion[]; 
   setEvaluationResults: (results: AssertionEvaluationResult[]) => void;
+  upsertEvaluationResults: (results: AssertionEvaluationResult[]) => void;
   recomputeContradictions: () => void;
 };
 
 const normalizeId = (value: string) => value.trim();
 
+const buildProjectionKey = (assertion: Assertion) => {
+  const projection = assertion.projection;
+  if (!projection) return 'projection:none';
+  if (projection.kind === 'wide') {
+    const slices =
+      projection.timeSlices?.map((slice) => slice.columnId ?? slice.columnName ?? slice.label) ??
+      [];
+    const sliceKey = slices.filter(Boolean).join(',');
+    return `projection:wide:${sliceKey || 'none'}`;
+  }
+  const timeKey = projection.timeColumnId ?? projection.timeColumnName ?? 'none';
+  return `projection:time_column:${timeKey}`;
+};
+
 const buildScopeKey = (assertion: Assertion) => {
   const timeKey = assertion.scope.timeRangeId || assertion.scope.timeRangeLabel || 'none';
   const segmentKey = assertion.scope.segmentId || assertion.scope.segmentLabel || 'none';
-  return [normalizeId(assertion.metricId), timeKey, segmentKey].join('|');
+  return [normalizeId(assertion.metricId), timeKey, segmentKey, buildProjectionKey(assertion)].join('|');
 };
 
 const detectDirectionalConflicts = (items: Assertion[]) => {
@@ -189,10 +205,26 @@ export const useAssertionStore = create<AssertionStore>((set, get) => ({
     const next = new Map<string, AssertionEvaluationResult>();
     results.forEach((result) => {
       const id = normalizeId(result.assertionId);
+      const scopeKey = normalizeId(result.scopeKey ?? '');
       if (!id) return;
-      next.set(id, { ...result, assertionId: id });
+      const key = buildAssertionEvaluationKey(id, scopeKey || 'scope:none');
+      next.set(key, { ...result, assertionId: id, scopeKey: scopeKey || 'scope:none' });
     });
     set({ evaluationResults: next });
+  },
+  upsertEvaluationResults: (results) => {
+    if (!results.length) return;
+    set((state) => {
+      const next = new Map(state.evaluationResults);
+      results.forEach((result) => {
+        const id = normalizeId(result.assertionId);
+        const scopeKey = normalizeId(result.scopeKey ?? '');
+        if (!id) return;
+        const key = buildAssertionEvaluationKey(id, scopeKey || 'scope:none');
+        next.set(key, { ...result, assertionId: id, scopeKey: scopeKey || 'scope:none' });
+      });
+      return { evaluationResults: next };
+    });
   },
   recomputeContradictions: () => {
     set((state) => ({

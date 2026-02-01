@@ -9,6 +9,7 @@ import '../components/Editor/EditorComponent.css';
 import '../utils/resizableStyles.css';
 import { TextContext, AssertionSelectionPayload } from '../canvas/textContext';
 import { TextActionHandler } from '../ai/previewTypes';
+import { splitSentences, hashSentence, normalizeSentenceForMatch } from '../utils/sentenceUtils';
 import CommandPalette from '../components/Editor/CommandPalette';
 import {
   clearTextContent,
@@ -17,6 +18,10 @@ import {
 import type { Assertion } from '../truth/assertions';
 import { sanitizeUnsafeImages } from '../utils/unsafeImageSanitizer';
 import { useAssertionStore } from '../stores/assertionStore';
+import {
+  buildAssertionEvaluationKey,
+  buildAssertionScopeKey,
+} from '../Services/assertionEvaluationRegistry';
 
 interface EditorSurfaceProps {
   blockId?: string;
@@ -130,13 +135,17 @@ export const EditorSurface: React.FC<EditorSurfaceProps> = ({
     assertions.forEach((assertion) => {
       const nodeId = assertion.anchor.nodeId;
       if (!nodeId) return;
-      const evaluation = evaluationResults.get(assertion.id);
+      const evaluation = evaluationResults.get(
+        buildAssertionEvaluationKey(assertion.id, buildAssertionScopeKey(assertion)),
+      );
       const displayStatus =
         evaluation?.status === 'insufficient_data'
           ? 'INSUFFICIENT_DATA'
-          : evaluation?.status === 'contradicted' || assertion.status === 'CONTRADICTED'
+          : evaluation?.status === 'contradicted'
             ? 'CONTRADICTED'
-            : assertion.status;
+            : evaluation?.status === 'valid'
+              ? 'BOUND'
+              : assertion.status;
       const current = nodes.get(nodeId);
       if (!current) {
         nodes.set(nodeId, displayStatus);
@@ -183,14 +192,33 @@ export const EditorSurface: React.FC<EditorSurfaceProps> = ({
             cursorPos >= assertion.selectionStart &&
             cursorPos <= assertion.selectionEnd,
         ) ?? matches[0];
-      onInspectAssertion(blockId, resolved.id, 'view');
+      const evaluation = evaluationResults.get(
+        buildAssertionEvaluationKey(resolved.id, buildAssertionScopeKey(resolved)),
+      );
+      const isContradicted =
+        evaluation?.status === 'contradicted' ||
+        (!evaluation && resolved.status === 'CONTRADICTED');
+      const isInsufficient = evaluation?.status === 'insufficient_data';
+      const isUnbound = resolved.status === 'UNBOUND';
+      const needsReview = resolved.sentenceStatus === 'needs_review';
+      if (isContradicted || isInsufficient || isUnbound || needsReview) {
+        onInspectAssertion(blockId, resolved.id, 'edit');
+        return;
+      }
+      if (paragraph instanceof HTMLElement) {
+        paragraph.classList.add('assertion-sentence-highlight');
+        paragraph.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        window.setTimeout(() => {
+          paragraph.classList.remove('assertion-sentence-highlight');
+        }, 1600);
+      }
     };
     const dom = editor.view.dom;
     dom.addEventListener('click', handleClick);
     return () => {
       dom.removeEventListener('click', handleClick);
     };
-  }, [assertions, blockId, editor, onInspectAssertion]);
+  }, [assertions, blockId, editor, evaluationResults, onInspectAssertion]);
 
   const buildContext = useCallback((): TextContext => {
     const selection = editor.state.selection;
@@ -260,6 +288,225 @@ export const EditorSurface: React.FC<EditorSurfaceProps> = ({
       },
       restoreSelection: (from, to) => {
         editor.chain().focus().setTextSelection({ from, to }).run();
+      },
+      resolveTextRange: (payload) => {
+        const {
+          selectionStart,
+          originalText,
+          anchorNodeId,
+          sentenceRange,
+          sentenceRangeMode,
+          sentenceHash,
+          sentenceText,
+        } = payload;
+        const doc = editor.state.doc;
+        const targetText = (sentenceText ?? originalText ?? '').trim();
+        if (!targetText) return null;
+        const normalizedTarget = normalizeSentenceForMatch(targetText);
+        const docSize = doc.content.size;
+
+        const clamp = (value: number) => Math.max(0, Math.min(value, docSize));
+
+        const matchesTarget = (text: string) => {
+          if (!text.trim()) return false;
+          if (sentenceHash && hashSentence(text) === sentenceHash) return true;
+          if (!normalizedTarget) return false;
+          return normalizeSentenceForMatch(text) === normalizedTarget;
+        };
+
+        const buildResult = (
+          from: number,
+          to: number,
+          options: {
+            paragraphStart?: number;
+            paragraphNodeId?: string | null;
+            relativeStart?: number;
+            relativeEnd?: number;
+          } = {},
+        ) => {
+          const text = doc.textBetween(from, to, '\n');
+          return { from, to, text, ...options };
+        };
+
+        const buildSentenceResult = (
+          slice: { start: number; end: number },
+          paragraphPos: number,
+          nodeId?: string | null,
+        ) =>
+          buildResult(paragraphPos + 1 + slice.start, paragraphPos + 1 + slice.end, {
+            paragraphStart: paragraphPos + 1,
+            paragraphNodeId: nodeId ?? null,
+            relativeStart: slice.start,
+            relativeEnd: slice.end,
+          });
+
+        const resolveSentenceFromDocRange = (rangeStart: number, rangeEnd: number) => {
+          const clampedStart = clamp(rangeStart);
+          const clampedEnd = clamp(rangeEnd);
+          if (clampedEnd <= clampedStart) return null;
+          const $pos = doc.resolve(clampedStart);
+          let depth = $pos.depth;
+          while (depth > 0 && $pos.node(depth).type.name !== 'paragraph') {
+            depth -= 1;
+          }
+          if (depth <= 0) return null;
+          const paragraphNode = $pos.node(depth);
+          const paragraphPos = $pos.before(depth);
+          const text = paragraphNode?.textContent ?? '';
+          if (!text.trim()) return null;
+          const paragraphStart = paragraphPos + 1;
+          const relativeStart = clampedStart - paragraphStart;
+          const relativeEnd = clampedEnd - paragraphStart;
+          const slices = splitSentences(text);
+          const slice =
+            slices.find(
+              (item) =>
+                (relativeStart >= item.start && relativeStart <= item.end) ||
+                (relativeEnd >= item.start && relativeEnd <= item.end),
+            ) ?? null;
+          if (!slice) return null;
+          if (!matchesTarget(slice.text)) return null;
+          return buildSentenceResult(slice, paragraphPos, paragraphNode.attrs?.nodeId);
+        };
+
+        const resolveSentenceInParagraph = (node: any, pos: number, anchorOffset?: number) => {
+          const text = node?.textContent ?? '';
+          if (!text.trim()) return null;
+          const slices = splitSentences(text);
+          if (typeof anchorOffset === 'number') {
+            const anchored =
+              slices.find(
+                (slice) =>
+                  anchorOffset >= slice.start && anchorOffset <= slice.end,
+              ) ?? null;
+            if (anchored && matchesTarget(anchored.text)) {
+              return buildSentenceResult(anchored, pos, node.attrs?.nodeId);
+            }
+          }
+          const exactMatches = slices.filter((slice) => matchesTarget(slice.text));
+          if (exactMatches.length === 1) {
+            return buildSentenceResult(exactMatches[0], pos, node.attrs?.nodeId);
+          }
+          return null;
+        };
+
+        if (
+          sentenceRange &&
+          Number.isFinite(sentenceRange.start) &&
+          Number.isFinite(sentenceRange.end) &&
+          sentenceRangeMode !== 'paragraph'
+        ) {
+          const sentenceRangeMatch = resolveSentenceFromDocRange(
+            sentenceRange.start,
+            sentenceRange.end,
+          );
+          if (sentenceRangeMatch) {
+            return sentenceRangeMatch;
+          }
+        }
+
+        let resolved:
+          | {
+              from: number;
+              to: number;
+              text?: string;
+              paragraphStart?: number;
+              paragraphNodeId?: string | null;
+              relativeStart?: number;
+              relativeEnd?: number;
+            }
+          | null = null;
+
+        if (anchorNodeId) {
+          doc.descendants((node, pos) => {
+            if (node.type.name !== 'paragraph') return;
+            if (node.attrs?.nodeId !== anchorNodeId) return;
+            let localResolved:
+              | {
+                  from: number;
+                  to: number;
+                  text?: string;
+                  paragraphStart?: number;
+                  paragraphNodeId?: string | null;
+                  relativeStart?: number;
+                  relativeEnd?: number;
+                }
+              | null = null;
+            if (
+              sentenceRange &&
+              sentenceRangeMode === 'paragraph' &&
+              Number.isFinite(sentenceRange.start) &&
+              Number.isFinite(sentenceRange.end)
+            ) {
+              localResolved = resolveSentenceInParagraph(node, pos, sentenceRange.start);
+              if (!localResolved) {
+                localResolved = resolveSentenceInParagraph(node, pos, sentenceRange.end);
+              }
+            }
+            if (!localResolved) {
+              const paragraphStart = pos + 1;
+              const paragraphEnd = pos + node.nodeSize - 1;
+              const anchorOffset =
+                selectionStart >= paragraphStart && selectionStart <= paragraphEnd
+                  ? Math.max(
+                      0,
+                      Math.min(
+                        selectionStart - paragraphStart,
+                        (node.textContent ?? '').length,
+                      ),
+                    )
+                  : undefined;
+              localResolved = resolveSentenceInParagraph(node, pos, anchorOffset);
+            }
+            resolved = localResolved;
+            return false;
+          });
+          if (resolved) return resolved;
+        }
+
+        const maxPos = Math.max(0, Math.min(selectionStart, doc.content.size));
+        const $from = doc.resolve(maxPos);
+        let depth = $from.depth;
+        while (depth > 0 && $from.node(depth).type.name !== 'paragraph') {
+          depth -= 1;
+        }
+        if (depth > 0) {
+          const paragraphNode = $from.node(depth);
+          const paragraphPos = $from.before(depth);
+          const paragraphStart = paragraphPos + 1;
+          const paragraphEnd = paragraphPos + paragraphNode.nodeSize - 1;
+          const anchorOffset =
+            selectionStart >= paragraphStart && selectionStart <= paragraphEnd
+              ? Math.max(
+                  0,
+                  Math.min(selectionStart - paragraphStart, (paragraphNode.textContent ?? '').length),
+                )
+              : undefined;
+          resolved = resolveSentenceInParagraph(paragraphNode, paragraphPos, anchorOffset);
+          if (resolved) return resolved;
+        }
+
+        const blockMatches: Array<{
+          from: number;
+          to: number;
+          text?: string;
+          paragraphStart?: number;
+          paragraphNodeId?: string | null;
+          relativeStart?: number;
+          relativeEnd?: number;
+        }> = [];
+        doc.descendants((node, pos) => {
+          if (node.type.name !== 'paragraph') return;
+          const match = resolveSentenceInParagraph(node, pos);
+          if (match) {
+            blockMatches.push(match);
+          }
+        });
+        if (blockMatches.length === 1) {
+          return blockMatches[0];
+        }
+
+        return null;
       },
     };
     onTextActionRegister?.(blockId, handler);
