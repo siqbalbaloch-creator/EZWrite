@@ -1,12 +1,70 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { DEFAULT_BLOCK_TITLES, type DerivedTableBlock } from './blockTypes';
+import {
+  DEFAULT_BLOCK_TITLES,
+  DEFAULT_DERIVED_TABLE_INTENT,
+  type DerivedTableBlock,
+} from './blockTypes';
 import { useIsDocumentLocked } from '../lockState';
 
 const DERIVED_TOOLTIP = 'This table is derived from a source range.';
 const STALE_TOOLTIP =
   'Source schema changed since this table was generated. Regenerate to update.';
 const REGENERATE_TOOLTIP = 'Regenerate from latest source data.';
+const INTENT_PLACEHOLDER = 'Describe what this table should show...';
+const ROW_COUNT_LABEL = 'row count';
+const INTENT_EDIT_EVENT = 'derived-table-intent-edit';
+
+const normalizeIntentText = (value: string) => {
+  const trimmed = value.trim().toLowerCase().replace(/\s+/g, ' ');
+  return trimmed.replace(/[.?!,:;]+$/g, '');
+};
+
+const buildIntentSuggestions = (rows: string[][]): string[] => {
+  let hasAverage = false;
+  let hasMin = false;
+  let hasMax = false;
+  let hasSamples = false;
+  let hasRowCount = false;
+
+  rows.forEach((row) => {
+    const label = String(row[0] ?? '').trim().toLowerCase();
+    const summary = String(row[1] ?? '').trim();
+    if (label === ROW_COUNT_LABEL) {
+      hasRowCount = true;
+    }
+    if (/^samples:/i.test(summary)) {
+      hasSamples = true;
+    }
+    if (/\baverage\b/i.test(summary)) {
+      hasAverage = true;
+    }
+    if (/\bmin\b/i.test(summary)) {
+      hasMin = true;
+    }
+    if (/\bmax\b/i.test(summary)) {
+      hasMax = true;
+    }
+  });
+
+  const suggestions: string[] = [];
+  const hasAggregates = hasAverage || hasMin || hasMax;
+
+  if (hasAverage) {
+    suggestions.push('Show only averages');
+  }
+  if (hasSamples) {
+    suggestions.push('Remove identifiers, keep metrics');
+  }
+  if (hasRowCount && hasAggregates) {
+    suggestions.push('Summarize trends only');
+  }
+  if (hasMin || hasMax) {
+    suggestions.push('Highlight highest and lowest values');
+  }
+
+  return suggestions;
+};
 
 const formatDate = (value: string | undefined) => {
   if (!value) return '—';
@@ -45,80 +103,110 @@ export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
     normalizeSourceId(block.sourceBlockId);
   const sourceLabel = block.sources?.[0]?.label ?? 'Source data';
   const showStale = Boolean(block.isStale);
-  const [isWorkOpen, setIsWorkOpen] = useState(false);
-  const resolvedColumns = block.resolvedData?.columns ?? [];
-  const resolvedRows = block.resolvedData?.rows ?? [];
-  const logic = block.logic ?? {
-    selectedColumns: [],
-    filters: [],
-    groupBy: [],
-    aggregations: [],
-    renames: {},
-    sortBy: [],
-  };
-  const operationDescriptions = useMemo(() => {
-    const entries: string[] = [];
-    const {
-      selectedColumns,
-      filters,
-      groupBy,
-      aggregations,
-      renames,
-      sortBy,
-    } = logic;
-    if (selectedColumns.length > 0) {
-      entries.push(`Columns: ${selectedColumns.join(', ')}`);
-    }
-    if (filters.length > 0) {
-      const filterText = filters
-        .map((filter) => {
-          const parts = [`${filter.column} ${filter.operator.replace('_', ' ')}`];
-          if (filter.value) {
-            parts.push(filter.value);
-          }
-          return parts.join(' ');
-        })
-        .join('; ');
-      entries.push(`Filters: ${filterText}`);
-    }
-    if (groupBy.length > 0) {
-      entries.push(`Group by: ${groupBy.join(', ')}`);
-    }
-    if (aggregations.length > 0) {
-      const aggText = aggregations
-        .map(
-          (aggregation) =>
-            `${aggregation.op.toUpperCase()}(${aggregation.column})${
-              aggregation.alias ? ` as ${aggregation.alias}` : ''
-            }`,
-        )
-        .join(', ');
-      entries.push(`Aggregations: ${aggText}`);
-    }
-    if (Object.keys(renames).length > 0) {
-      const renameText = Object.entries(renames)
-        .map(([from, to]) => `${from} → ${to}`)
-        .join('; ');
-      entries.push(`Renames: ${renameText}`);
-    }
-    if (sortBy.length > 0) {
-      const sortText = sortBy
-        .map((sort) => `${sort.column} ${sort.direction}`)
-        .join(', ');
-      entries.push(`Sort: ${sortText}`);
-    }
-    if (entries.length === 0) {
-      entries.push('No explicit operations recorded');
-    }
-    return entries;
-  }, [logic]);
-
+  const [isIntentEditorOpen, setIsIntentEditorOpen] = useState(false);
+  const [intentDraft, setIntentDraft] = useState(
+    block.lastRegeneratedIntent ||
+      block.originalIntent ||
+      DEFAULT_DERIVED_TABLE_INTENT,
+  );
+  const [isIntentInputFocused, setIsIntentInputFocused] = useState(false);
+  const [suppressSuggestions, setSuppressSuggestions] = useState(false);
+  const intentInputRef = useRef<HTMLTextAreaElement | null>(null);
   const isLocked = useIsDocumentLocked();
+  const currentIntent =
+    block.lastRegeneratedIntent ||
+    block.originalIntent ||
+    DEFAULT_DERIVED_TABLE_INTENT;
+
+  useEffect(() => {
+    setIntentDraft(currentIntent);
+  }, [currentIntent]);
+
+  useEffect(() => {
+    if (!isIntentEditorOpen) return;
+    setSuppressSuggestions(false);
+    const input = intentInputRef.current;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }, [isIntentEditorOpen]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleIntentRequest = (event: Event) => {
+      const detail = (event as CustomEvent<{ blockId?: string }>).detail;
+      if (!detail?.blockId || detail.blockId !== block.id) return;
+      if (isLocked) return;
+      setIntentDraft(currentIntent);
+      setIsIntentEditorOpen(true);
+    };
+    window.addEventListener(INTENT_EDIT_EVENT, handleIntentRequest as EventListener);
+    return () => {
+      window.removeEventListener(
+        INTENT_EDIT_EVENT,
+        handleIntentRequest as EventListener,
+      );
+    };
+  }, [block.id, currentIntent, isLocked]);
+
+  const handleSubmitIntent = useCallback(() => {
+    if (isLocked) return;
+    const trimmedIntent = intentDraft.trim();
+    if (!trimmedIntent) return;
+    onRequestRegenerate?.(trimmedIntent);
+    setIsIntentEditorOpen(false);
+  }, [intentDraft, isLocked, onRequestRegenerate]);
+
+  const handleCancelIntentEdit = useCallback(() => {
+    setIntentDraft(currentIntent);
+    setIsIntentEditorOpen(false);
+  }, [currentIntent]);
+
+  const handleIntentKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        handleSubmitIntent();
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        handleCancelIntentEdit();
+      }
+    },
+    [handleCancelIntentEdit, handleSubmitIntent],
+  );
+
+  const intentSuggestions = useMemo(() => {
+    const normalizedCurrent = normalizeIntentText(currentIntent);
+    return buildIntentSuggestions(block.rows).filter(
+      (suggestion) => normalizeIntentText(suggestion) !== normalizedCurrent,
+    );
+  }, [block.rows, currentIntent]);
+  const showIntentSuggestions =
+    isIntentEditorOpen &&
+    isIntentInputFocused &&
+    !suppressSuggestions &&
+    intentSuggestions.length > 0;
+
+  const handleSuggestionMouseDown = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.preventDefault();
+    },
+    [],
+  );
+
+  const handleSuggestionClick = useCallback((suggestion: string) => {
+    setIntentDraft(suggestion);
+    setSuppressSuggestions(true);
+    intentInputRef.current?.focus();
+  }, []);
 
   const handleRegenerateClick = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     event.stopPropagation();
-    const intent = block.lastRegeneratedIntent || block.originalIntent || undefined;
+    const intent = currentIntent || undefined;
     if (!isLocked) {
       onRequestRegenerate?.(intent);
     }
@@ -129,21 +217,7 @@ export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
     onNavigateToSource(sourceBlockId);
   };
 
-  const resolvedSources = (() => {
-    const entries: Array<{ label: string; blockId?: string | null }> = [];
-    const definedSources = block.sources ?? [];
-    definedSources.forEach((source) => {
-      const label = source.label || 'Source data';
-      const sourceBlockId = normalizeSourceId(source.blockId ?? source.sourceId ?? null);
-      if (sourceBlockId) {
-        entries.push({ label, blockId: sourceBlockId });
-      }
-    });
-    if (!entries.length && primarySourceId) {
-      entries.push({ label: sourceLabel, blockId: primarySourceId });
-    }
-    return entries;
-  })();
+  
 
   return (
     <div
@@ -195,6 +269,54 @@ export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
       <div className="derived-table-metadata">
         Generated {formatDate(block.generatedAt)}
       </div>
+      <div className="derived-table-intent-row">
+        <span className="derived-table-intent-label">Intent</span>
+        <span className="derived-table-intent-value">{currentIntent}</span>
+      </div>
+      {isIntentEditorOpen && !isLocked && (
+        <div className="derived-table-intent-editor">
+          <button
+            type="button"
+            className="derived-table-intent-cancel"
+            onClick={handleCancelIntentEdit}
+            aria-label="Cancel intent editing"
+          >
+            x
+          </button>
+          <textarea
+            ref={intentInputRef}
+            className="derived-table-intent-input"
+            value={intentDraft}
+            onChange={(event) => {
+              setIntentDraft(event.target.value);
+              setSuppressSuggestions(false);
+            }}
+            placeholder={INTENT_PLACEHOLDER}
+            rows={2}
+            onKeyDown={handleIntentKeyDown}
+            onFocus={() => setIsIntentInputFocused(true)}
+            onBlur={() => setIsIntentInputFocused(false)}
+          />
+          {showIntentSuggestions ? (
+            <div className="derived-table-intent-suggestions">
+              {intentSuggestions.map((suggestion) => (
+                <button
+                  key={suggestion}
+                  type="button"
+                  className="derived-table-intent-suggestion"
+                  onMouseDown={handleSuggestionMouseDown}
+                  onClick={() => handleSuggestionClick(suggestion)}
+                >
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <div className="derived-table-intent-hint">
+            Enter to regenerate / Esc to cancel
+          </div>
+        </div>
+      )}
 
       <div className="derived-table-content">
         {block.rows.length > 0 && block.columns.length > 0 ? (
@@ -223,103 +345,9 @@ export const DerivedTableBlockView: React.FC<DerivedTableBlockViewProps> = ({
         )}
       </div>
 
-      <div className="derived-table-work">
-        <button
-          type="button"
-          className="derived-table-work-toggle"
-          onClick={() => setIsWorkOpen((prev) => !prev)}
-        >
-          {isWorkOpen ? 'Hide my work' : 'Show my work'}
-        </button>
-        {isWorkOpen && (
-          <div className="derived-table-work-content">
-            <div>
-                <div className="derived-table-section-label">Sources</div>
-                <div className="derived-table-pill-row">
-                  {resolvedSources.map((source, index) => (
-                    <button
-                      type="button"
-                      key={`${source.label}-${index}`}
-                      className="derived-table-pill"
-                      onClick={() => handleSourceClick(source.blockId)}
-                    >
-                      {source.label}
-                    </button>
-                  ))}
-                </div>
-            </div>
-            <div>
-              <div className="derived-table-section-label">Operations</div>
-              <ul className="derived-table-operation-list">
-                {operationDescriptions.map((description) => (
-                  <li key={description}>{description}</li>
-                ))}
-              </ul>
-            </div>
-            <div>
-              <div className="derived-table-section-label">Resolved data</div>
-              {resolvedColumns.length > 0 ? (
-                <div className="derived-table-schema-wrapper">
-                  <table className="derived-table-schema">
-                    <thead>
-                      <tr>
-                        {resolvedColumns.map((column) => (
-                          <th key={column}>{column}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {resolvedRows.slice(0, 4).map((row, rowIndex) => (
-                        <tr key={`resolved-row-${rowIndex}`}>
-                          {resolvedColumns.map((_, columnIndex) => (
-                            <td key={`${columnIndex}-${rowIndex}`}>
-                              {row[columnIndex] ?? '—'}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                      {resolvedRows.length > 4 && (
-                        <tr>
-                          <td colSpan={resolvedColumns.length}>
-                            {`+${resolvedRows.length - 4} more row${
-                              resolvedRows.length - 4 === 1 ? '' : 's'
-                            }`}
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="derived-table-empty">No resolved data to show</div>
-              )}
-            </div>
-            <div>
-              <div className="derived-table-section-label">Schema</div>
-              <div className="derived-table-schema-wrapper">
-                <table className="derived-table-schema">
-                  <thead>
-                    <tr>
-                      <th>Name</th>
-                      <th>Type</th>
-                      <th>Unit</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {block.schema.map((column) => (
-                      <tr key={column.name}>
-                        <td>{column.name}</td>
-                        <td>{column.type}</td>
-                        <td>{column.unit ?? '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
     </div>
   );
 };
+
+
+

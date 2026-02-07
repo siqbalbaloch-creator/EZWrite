@@ -40,6 +40,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
   const [selectedLogic, setSelectedLogic] = useState<AssertionSummary['logic']>();
   const [open, setOpen] = useState(false);
   const lockRecord = useLockRecord();
+  const activeDocumentId = useEditorStore((s) => s.activeDocumentId);
   const duplicateDocument = useEditorStore((s) => s.duplicateDocument);
 
   const blockingReasonCount = integrity.blockingReasons.length;
@@ -87,7 +88,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
       overrideLedgerSnapshot: overrideLedgerSnapshot ?? {},
       actionLedgerSnapshot: actionLedgerSnapshot ?? [],
     });
-    setLockRecord(record);
+    setLockRecord(record, activeDocumentId);
   };
 
   const createAuditBundle = (activeDocument: ReturnType<typeof useEditorStore.getState>['getActiveDocument'], lockRecord: LockRecord) => ({
@@ -151,7 +152,6 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
   const handleDuplicate = () => {
     if (!lockRecord || !duplicateDocument) return;
     duplicateDocument();
-    setLockRecord(null);
   };
 
   const integritySummary = useMemo(() => (

@@ -22,6 +22,7 @@ import {
   getDerivedTableBlocks,
   subscribeDerivedTableBlocks,
 } from './derivedTableRegistry';
+import { useIsDocumentLocked } from '../lockState';
 
 type ChartKind = 'bar' | 'line' | 'pie';
 
@@ -228,6 +229,7 @@ export const ChartBlockView: React.FC<{
     updates: Partial<ChartBlock> | ((block: ChartBlock) => ChartBlock),
   ) => void;
 }> = ({ block, onRequestUpdate }) => {
+  const isLocked = useIsDocumentLocked();
   const { tables, getById } = useDerivedTables();
   const prefersReducedMotion = usePrefersReducedMotion();
   const [selectedTableId, setSelectedTableId] = useState(
@@ -272,7 +274,7 @@ export const ChartBlockView: React.FC<{
   }, [block.chartType]);
 
   useEffect(() => {
-    if (!onRequestUpdate) return;
+    if (!onRequestUpdate || isLocked) return;
     const normalizedTableId = selectedTableId.trim() || undefined;
     const currentTableId = block.derivedTableBlockId?.trim() || undefined;
     const updates: Partial<ChartBlock> = {};
@@ -288,6 +290,7 @@ export const ChartBlockView: React.FC<{
     block.chartType,
     block.derivedTableBlockId,
     chartKind,
+    isLocked,
     onRequestUpdate,
     selectedTableId,
   ]);
@@ -366,6 +369,7 @@ export const ChartBlockView: React.FC<{
   const controlsStyle: React.CSSProperties = {
     display: 'grid',
     gap: '8px',
+    padding: '0 12px',
   };
 
   const controlsRowStyle: React.CSSProperties = {
@@ -402,10 +406,10 @@ export const ChartBlockView: React.FC<{
   const chartWrapperStyle: React.CSSProperties = {
     width: '100%',
     minHeight: '300px',
-    borderRadius: '8px',
-    border: '1px solid rgba(15, 23, 42, 0.06)',
+    borderRadius: 0,
+    border: 'none',
     background: 'transparent',
-    padding: '14px',
+    padding: 0,
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
@@ -565,7 +569,6 @@ export const ChartBlockView: React.FC<{
       data-derived-table-id={selectedTableId || undefined}
       data-derived-table-updated-at={linkedUpdatedAt || undefined}
     >
-      <div className="canvas-block-placeholder-label">Chart</div>
       <div style={controlsStyle}>
         <div style={controlsRowStyle}>
           <div style={sourceRowStyle}>
@@ -574,7 +577,7 @@ export const ChartBlockView: React.FC<{
               value={selectedTableId}
               onChange={(event) => setSelectedTableId(event.target.value)}
               style={selectorStyle}
-              disabled={tables.length === 0}
+              disabled={tables.length === 0 || isLocked}
               aria-label="Derived table source"
             >
               <option value="">Unassigned</option>
@@ -599,7 +602,7 @@ export const ChartBlockView: React.FC<{
             type="button"
             onClick={() => setChartKind('bar')}
             style={buttonStyle(chartKind === 'bar')}
-            disabled={chartToggleDisabled}
+            disabled={chartToggleDisabled || isLocked}
             title={chartToggleTooltip}
           >
             Bar
@@ -608,7 +611,7 @@ export const ChartBlockView: React.FC<{
             type="button"
             onClick={() => setChartKind('line')}
             style={buttonStyle(chartKind === 'line')}
-            disabled={chartToggleDisabled}
+            disabled={chartToggleDisabled || isLocked}
             title={chartToggleTooltip}
           >
             Line
@@ -617,7 +620,7 @@ export const ChartBlockView: React.FC<{
             type="button"
             onClick={() => setChartKind('pie')}
             style={buttonStyle(chartKind === 'pie')}
-            disabled={chartToggleDisabled}
+            disabled={chartToggleDisabled || isLocked}
             title={chartToggleTooltip}
           >
             Pie

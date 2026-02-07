@@ -1,15 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Settings } from 'lucide-react';
 import { useEditorStore } from '../../stores/editorStore';
 import { type Suggestion } from '../../commandPalette/suggestions/AISuggestionGenerator';
 import { TextPreviewPayload } from '../../ai/previewTypes';
+import { formatBlockReferenceLabel } from '../../utils/blockDisplay';
 import type { GuidanceHint } from '../../ai/guidance/guidanceAnalyzer';
 import { useAssertionStore } from '../../stores/assertionStore';
+import { useLogicViewSurfaceController } from '../Traceability/TraceabilitySurfaceController';
 import {
   buildAssertionEvaluationKey,
   buildAssertionScopeKey,
 } from '../../Services/assertionEvaluationRegistry';
 import type { Assertion } from '../../truth/assertions';
+import { Search } from 'lucide-react';
 import './AIAssistantPanel.css';
 
 interface AIAssistantPanelProps {
@@ -50,10 +52,40 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
   previewRevisionKey = '',
   hasPresentationIntent = false,
 }) => {
+  const resolveBlockMetaFromDom = (blockId: string) => {
+    if (typeof document === 'undefined') return { title: null, type: null };
+    const node = document.querySelector<HTMLElement>(
+      `.qs-block-shell[data-block-id="${blockId}"]`,
+    );
+    const titleInput = node?.querySelector<HTMLInputElement>(
+      '.canvas-block-title-input',
+    );
+    const title = titleInput?.value?.trim() ?? '';
+    const type = node?.getAttribute('data-block-type');
+    return { title: title || null, type };
+  };
+
+  const previewBlockLabel = useMemo(() => {
+    if (!preview) return '';
+    if (preview.blockId === 'spreadsheet') {
+      return formatBlockReferenceLabel({
+        title: 'Spreadsheet',
+        type: 'spreadsheet',
+      });
+    }
+    const meta = resolveBlockMetaFromDom(preview.blockId);
+    return formatBlockReferenceLabel({
+      title: meta.title,
+      type: meta.type ?? 'text',
+      blockId: preview.blockId,
+    });
+  }, [preview]);
+  const PANEL_MOTION_MS = 240;
   const { getActiveDocument } = useEditorStore();
   const activeDoc = getActiveDocument();
   const assertions = useAssertionStore((state) => state.assertions);
   const evaluationResults = useAssertionStore((state) => state.evaluationResults);
+  const { openLogicView, closeLogicView, activeModel } = useLogicViewSurfaceController();
   const guidance = guidanceHints;
   const [dismissedGuidanceIds, setDismissedGuidanceIds] = useState<string[]>([]);
   const guidanceKeyRef = useRef<string>('');
@@ -101,7 +133,6 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
       prev.includes(id) ? prev : [...prev, id],
     );
   };
-  const panelClasses = 'ai-panel';
   const showPresentationSuggestion = presentationSuggestion?.isVisible ?? false;
   const presentationPreviewOpen = presentationSuggestion?.isPreviewOpen ?? false;
   const presentationPreviewLabel = 'Preview outline';
@@ -123,6 +154,19 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
     () => assertions.slice().sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)),
     [assertions],
   );
+  const hasAssertions = sortedAssertions.length > 0;
+  const hasSuggestions = displaySuggestions.length > 0;
+  const hasGuidance = displayGuidance.length > 0;
+  const hasPanelContent =
+    Boolean(preview) ||
+    hasAssertions ||
+    hasSuggestions ||
+    hasGuidance ||
+    showDenseSuggestion ||
+    showReadinessCard;
+  const [panelMounted, setPanelMounted] = useState(hasPanelContent);
+  const [panelVisible, setPanelVisible] = useState(hasPanelContent);
+  const hideTimerRef = useRef<number | null>(null);
   const resolveAssertionStatus = useCallback(
     (assertion: Assertion) => {
       if (assertion.sentenceStatus === 'needs_review') return 'needs_review';
@@ -176,22 +220,20 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
         `.canvas-block[data-block-id="${assertion.textBlockId}"]`,
       );
     if (!target) return;
+    const nodeId = assertion.anchor?.nodeId ?? '';
     const sentenceTarget =
-      target.querySelector<HTMLElement>(
-        `.paragraph-has-assertion[data-node-id="${assertion.anchor?.nodeId ?? ''}"]`,
-      ) ?? null;
-    const highlightTarget = sentenceTarget ?? target;
-    const highlightClass = sentenceTarget
-      ? 'assertion-sentence-highlight'
-      : 'traceability-highlight';
-    highlightTarget.classList.add(highlightClass);
-    highlightTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    if (!sentenceTarget) {
-      highlightTarget.focus({ preventScroll: true });
-    }
+      (nodeId
+        ? target.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`)
+        : null) ??
+      target.querySelector<HTMLElement>('.paragraph-has-assertion') ??
+      target.querySelector<HTMLElement>('p[data-node-id]') ??
+      null;
+    if (!sentenceTarget) return;
+    sentenceTarget.classList.add('assertion-sentence-highlight');
+    sentenceTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
     window.setTimeout(() => {
-      highlightTarget.classList.remove(highlightClass);
-    }, 1600);
+      sentenceTarget.classList.remove('assertion-sentence-highlight');
+    }, 900);
   }, [onAssertionSelect]);
 
   const handleAssertionRemove = useCallback(
@@ -199,6 +241,17 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
       onAssertionRemove?.(assertion);
     },
     [onAssertionRemove],
+  );
+
+  const handleAssertionInspect = useCallback(
+    (assertion: Assertion) => {
+      if (activeModel?.kind === 'assertion' && activeModel.assertionId === assertion.id) {
+        closeLogicView();
+        return;
+      }
+      openLogicView({ kind: 'assertion', assertionId: assertion.id });
+    },
+    [activeModel, closeLogicView, openLogicView],
   );
 
   useEffect(() => {
@@ -220,27 +273,75 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
     }
   }, [guidanceKey]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      setPanelMounted(hasPanelContent);
+      setPanelVisible(hasPanelContent);
+      return undefined;
+    }
+    if (hasPanelContent) {
+      if (hideTimerRef.current) {
+        window.clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+      setPanelMounted(true);
+      window.requestAnimationFrame(() => {
+        setPanelVisible(true);
+      });
+    } else if (panelMounted) {
+      setPanelVisible(false);
+      hideTimerRef.current = window.setTimeout(() => {
+        setPanelMounted(false);
+        hideTimerRef.current = null;
+      }, PANEL_MOTION_MS);
+    }
+    return () => {
+      if (hideTimerRef.current) {
+        window.clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+    };
+  }, [hasPanelContent, panelMounted]);
+
+  if (!panelMounted) {
+    return null;
+  }
+
+  const panelClasses = `ai-panel ${panelVisible ? 'ai-panel--open' : 'ai-panel--closed'}`;
+  const shellClasses = `ai-panel-shell ${
+    panelVisible ? 'ai-panel-shell--open' : 'ai-panel-shell--closed'
+  }`;
+
   return (
-    <div className={panelClasses}>
+    <div className={shellClasses}>
+      <div className={panelClasses}>
       <header className="ai-panel-header">
         <div className="ai-panel-heading">
-          <span className="ai-panel-glyph" aria-hidden="true" />
+          <span className="ai-panel-glyph" aria-hidden="true">
+            <svg
+              className="ai-panel-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="6" y="3" width="12" height="18" rx="1.6" />
+              <path d="M9 7h6" />
+              <path d="M9 11h6" />
+              <path d="m9 15 2 2 4-4" />
+            </svg>
+          </span>
           <div>
-            <div className="ai-panel-title">Assertions &amp; Suggestions Panel</div>
-            <p className="ai-panel-subtitle">Review assertions and system suggestions</p>
+            <div className="ai-panel-title">Suggestions &amp; Assertions</div>
+            <p className="ai-panel-subtitle">Review surface for prepared findings</p>
           </div>
         </div>
-        <button
-          type="button"
-          className="ai-panel-settings"
-          aria-label="Panel settings"
-        >
-          <Settings size={16} />
-        </button>
       </header>
 
       <p className="ai-guidance">
-        Review assertion status and curated suggestions for this workspace.
+        Status and proposals are listed for review.
       </p>
 
       <div className="ai-panel-body">
@@ -249,7 +350,7 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
             <div className="ai-preview-header">
               <div>
                 <p className="ai-preview-title">{preview.suggestionLabel}</p>
-                <p className="ai-preview-subtitle">Block: {preview.blockId}</p>
+                <p className="ai-preview-subtitle">Block: {previewBlockLabel}</p>
               </div>
               <span className="ai-preview-range">
                 Selection {preview.selectionStart}-{preview.selectionEnd}
@@ -286,37 +387,31 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
             </div>
           </section>
         )}
-        <section
-          className="ai-assertions-section"
-          id="assertions-panel"
-          tabIndex={-1}
-          aria-label="Assertions panel"
-        >
-          <div className="ai-section-heading">
-            <span>Assertions</span>
-            <span className="ai-section-pill">
-              {sortedAssertions.length} total
-            </span>
-          </div>
-          {assertionFilter === 'flagged' && (
-            <div className="ai-assertions-filter">
-              <span>Showing flagged assertions</span>
-              <button
-                type="button"
-                className="ai-assertions-filter-reset"
-                onClick={() => onClearAssertionFilter?.()}
-              >
-                Show all
-              </button>
+        {hasAssertions && (
+          <section
+            className="ai-assertions-section"
+            id="assertions-panel"
+            tabIndex={-1}
+            aria-label="Assertions panel"
+          >
+            <div className="ai-section-heading">
+              <span>Assertions</span>
+              <span className="ai-section-pill">
+                {sortedAssertions.length} total
+              </span>
             </div>
-          )}
-          {filteredAssertions.length === 0 ? (
-            <p className="ai-empty-state">
-              {assertionFilter === 'flagged'
-                ? 'No flagged assertions right now.'
-                : 'No assertions captured yet.'}
-            </p>
-          ) : (
+            {assertionFilter === 'flagged' && (
+              <div className="ai-assertions-filter">
+                <span>Showing flagged assertions</span>
+                <button
+                  type="button"
+                  className="ai-assertions-filter-reset"
+                  onClick={() => onClearAssertionFilter?.()}
+                >
+                  Show all
+                </button>
+              </div>
+            )}
             <div className="ai-assertions-list">
               {filteredAssertions.map((assertion) => {
                 const statusKey = resolveAssertionStatus(assertion);
@@ -335,7 +430,7 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
                     key={assertion.id}
                     className={`ai-assertion-item ${
                       statusKey !== 'valid' ? 'ai-assertion-item--flagged' : ''
-                    }`}
+                    } ai-assertion-item--status-${statusKey}`}
                   >
                     <div className="ai-assertion-content">
                       <button
@@ -359,6 +454,15 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
                     <div className="ai-assertion-actions">
                       <button
                         type="button"
+                        className="ai-assertion-inspect"
+                        onClick={() => handleAssertionInspect(assertion)}
+                        aria-label="Show my work"
+                        data-tooltip="Show my work"
+                      >
+                        <Search size={14} strokeWidth={1.6} />
+                      </button>
+                      <button
+                        type="button"
                         className="ai-assertion-edit"
                         onClick={() => handleAssertionJump(assertion, 'edit')}
                       >
@@ -376,8 +480,8 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
                 );
               })}
             </div>
-          )}
-        </section>
+          </section>
+        )}
         {showDenseSuggestion && (
           <section className="ai-presentation-card">
             <p className="ai-presentation-card-title">
@@ -434,8 +538,8 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
         {displayGuidance.length > 0 && (
           <section className="ai-guidance-section">
             <div className="ai-section-heading">
-              <span>Guidance</span>
-              <span className="ai-section-pill">Optional</span>
+              <span>Notes</span>
+              <span className="ai-section-pill">Reference</span>
             </div>
             <div className="ai-guidance-list">
               {displayGuidance.map((hint) => (
@@ -457,14 +561,12 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
             </div>
           </section>
         )}
-        <section className="ai-panel-suggestions">
-          <div className="ai-section-heading">
-            <span>Suggestions</span>
-            <span className="ai-section-pill">Read-only</span>
-          </div>
-          {displaySuggestions.length === 0 ? (
-            <p className="ai-empty-state">Select content to see suggestions.</p>
-          ) : (
+        {hasSuggestions && (
+          <section className="ai-panel-suggestions">
+            <div className="ai-section-heading">
+              <span>Suggestions</span>
+              <span className="ai-section-pill">Read-only</span>
+            </div>
             <div className="ai-suggestion-stack">
               {displaySuggestions.map((suggestion) => (
                 <button
@@ -482,15 +584,16 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
                     </span>
                   )}
                   <span className="ai-suggestion-chip-cta">
-                    Preview
+                    Review
                   </span>
                 </button>
               ))}
             </div>
-          )}
-        </section>
+          </section>
+        )}
 
       </div>
+    </div>
     </div>
   );
 };

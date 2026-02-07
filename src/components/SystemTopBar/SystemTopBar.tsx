@@ -7,6 +7,8 @@ interface SystemTopBarProps {
   undoRedoState: UndoRedoState | null;
   currentView: AudienceVariant;
   onViewChange: (variant: AudienceVariant) => void;
+  onReviewSummaryOpen?: () => void;
+  reviewSummaryActive?: boolean;
 }
 
 const VIEW_ORDER: AudienceVariant[] = ['detailed', 'board', 'executive'];
@@ -15,6 +17,8 @@ export const SystemTopBar: React.FC<SystemTopBarProps> = ({
   undoRedoState,
   currentView,
   onViewChange,
+  onReviewSummaryOpen,
+  reviewSummaryActive = false,
 }) => {
   const orderedVariants = VIEW_ORDER.map((target) =>
     AUDIENCE_VARIANTS.find((variant) => variant.id === target),
@@ -46,6 +50,17 @@ export const SystemTopBar: React.FC<SystemTopBarProps> = ({
       </div>
       <div className="system-top-bar-filler" />
       <div className="system-top-bar-group">
+        {onReviewSummaryOpen && (
+          <button
+            type="button"
+            className={`system-top-bar-review-btn ${
+              reviewSummaryActive ? 'active' : ''
+            }`}
+            onClick={onReviewSummaryOpen}
+          >
+            Reviewer Summary
+          </button>
+        )}
         {orderedVariants.map((variant) => (
           <button
             key={variant.id}

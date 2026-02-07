@@ -35,6 +35,7 @@ interface SpreadsheetCellProps {
   isHeaderRow?: boolean;
   mergedWidth?: number;
   mergedHeight?: number;
+  isLocked?: boolean;
 }
 
 export const SpreadsheetCell = memo<SpreadsheetCellProps>(
@@ -70,6 +71,7 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
     isHeaderRow = false,
     mergedWidth,
     mergedHeight,
+    isLocked = false,
   }) => {
     const [isEditing, setIsEditing] = useState(false);
     const [editValue, setEditValue] = useState(value ?? '');
@@ -89,6 +91,7 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
     const cellFormat = blockStore((s) => s.cellFormats.get(cellId));
     const setRowHeight = blockStore((s) => s.setRowHeight);
     const rowHeight = blockStore((s) => s.rowHeights.get(rowIndex) ?? 32);
+    const isReadOnly = Boolean(isLocked);
     const isFormulaValue = typeof value === 'string' && value.trim().startsWith('=');
     const displayValue = storeFormula
       ? storeValue ?? value
@@ -168,6 +171,12 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
     }, [cellId, isEditing, isFormulaValue, setCellFormula, setCellValue, storeFormula, storeValue, value]);
 
     useEffect(() => {
+      if (isReadOnly) {
+        if (isEditing) {
+          setIsEditing(false);
+        }
+        return;
+      }
       if (shouldEdit && !isEditing) {
         if (editInitialValue !== undefined) {
           setEditValue(editInitialValue);
@@ -179,7 +188,7 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
         setIsEditing(true);
         onEditingStarted?.();
       }
-    }, [shouldEdit, isEditing, editInitialValue, onEditingStarted, storeFormula, value]);
+    }, [shouldEdit, isEditing, editInitialValue, onEditingStarted, storeFormula, value, isReadOnly]);
 
     useLayoutEffect(() => {
       if (!isEditing || !inputRef.current) return;
@@ -204,6 +213,11 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
     }, [editValue, isEditing, isFormulaMode, isFormulaTarget, rawFormulaString]);
 
     const commit = useCallback(() => {
+      if (isReadOnly) {
+        setIsEditing(false);
+        setEditValue(storeFormula ?? value ?? '');
+        return;
+      }
       setIsEditing(false);
       onChange(editValue === '' ? '' : editValue);
       if (isFormulaTarget) {
@@ -217,7 +231,7 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
         setSettling(false);
         settleTimerRef.current = null;
       }, 140);
-    }, [editValue, isFormulaTarget, onChange, onFormulaCommit]);
+    }, [editValue, isFormulaTarget, onChange, onFormulaCommit, isReadOnly, storeFormula, value]);
 
     const handleBlur = useCallback(() => {
       if (isFormulaTarget && isFormulaMode) {
@@ -322,6 +336,11 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
 
     const handlePaste = useCallback(
       (e: React.ClipboardEvent) => {
+        if (isReadOnly) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         if (!onPasteRange) return;
         const text = e.clipboardData.getData('text');
         if (!text) return;
@@ -329,7 +348,7 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
         setIsEditing(false);
         onPasteRange(rowIndex, colIndex, text);
       },
-      [colIndex, onPasteRange, rowIndex],
+      [colIndex, onPasteRange, rowIndex, isReadOnly],
     );
 
     useEffect(() => {
@@ -351,8 +370,8 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
       minHeight: height,
       boxSizing: 'border-box',
       position: 'relative',
-      cursor: isEditing ? 'text' : 'cell',
-      userSelect: isEditing ? 'text' : 'none',
+      cursor: isReadOnly ? 'default' : isEditing ? 'text' : 'cell',
+      userSelect: isReadOnly ? 'text' : isEditing ? 'text' : 'none',
       overflow: 'visible',
       zIndex: isMergeAnchor ? Math.max(baseZ, 18) : baseZ,
       backgroundColor: cellFormat?.backgroundColor,
@@ -382,7 +401,7 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
     };
 
     useLayoutEffect(() => {
-      if (isEditing || !cellFormat?.wrap || isMergedHidden) return;
+      if (isEditing || !cellFormat?.wrap || isMergedHidden || isReadOnly) return;
       const el = displayRef.current;
       if (!el) return;
       const needed = Math.ceil(el.scrollHeight);
@@ -402,7 +421,7 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
       if (nextHeight > rowHeight + 1) {
         setRowHeight(rowIndex, nextHeight);
       }
-    }, [cellFormat?.wrap, formattedValue, height, isEditing, isMergedHidden, isMergeAnchor, mergedHeight, rowHeight, rowIndex, setRowHeight]);
+    }, [cellFormat?.wrap, formattedValue, height, isEditing, isMergedHidden, isMergeAnchor, mergedHeight, rowHeight, rowIndex, setRowHeight, isReadOnly]);
 
     return (
       <div
@@ -413,7 +432,10 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
         onClick={(e) => {
           e.stopPropagation();
         }}
-        onDoubleClick={() => setIsEditing(true)}
+        onDoubleClick={() => {
+          if (isReadOnly) return;
+          setIsEditing(true);
+        }}
         onPaste={handlePaste}
       >
         <div className={`cell-warning${warningText ? ' is-visible' : ''}`} aria-hidden={!warningText}>
@@ -465,7 +487,7 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
             )}
           </>
         )}
-        {showFillHandle && !isEditing ? (
+        {showFillHandle && !isEditing && !isReadOnly ? (
           <div
             className="spreadsheet-fill-handle"
             onMouseDown={(e) => {
@@ -495,6 +517,7 @@ export const SpreadsheetCell = memo<SpreadsheetCellProps>(
     prev.isHeaderRow === next.isHeaderRow &&
     prev.mergedWidth === next.mergedWidth &&
     prev.mergedHeight === next.mergedHeight &&
+    prev.isLocked === next.isLocked &&
     prev.onCommitNavigate === next.onCommitNavigate &&
     prev.onFormulaCancel === next.onFormulaCancel,
 );

@@ -36,6 +36,7 @@ import {
   createColumnSchema,
   ColumnSchema,
 } from '../models/dataStore';
+import { getLockRecord } from '../lockState';
 
 const AUTO_REFRESH_REPORT_EMBEDS_KEY = 'letters:autoRefreshReportEmbeds';
 const getInitialAutoRefreshReportEmbeds = () => {
@@ -45,6 +46,8 @@ const getInitialAutoRefreshReportEmbeds = () => {
     return false;
   }
 };
+
+const isMutationLocked = () => Boolean(getLockRecord());
 
 interface DataStoreState {
   // Core state
@@ -258,6 +261,7 @@ export const useDataStoreStore = create<DataStoreState>((set, get) => ({
   },
 
   updateData: (id, updater) => {
+    if (isMutationLocked()) return;
     const store = get().dataStore;
     if (!store) return;
 
@@ -324,6 +328,7 @@ export const useDataStoreStore = create<DataStoreState>((set, get) => ({
 
   // ===== ROW / COLUMN (schema-first) =====
   addRow: (tableId) => {
+    if (isMutationLocked()) return null;
     const store = get().dataStore;
     if (!store || !store.tables[tableId]) return null;
     const rowId = `row_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -336,6 +341,7 @@ export const useDataStoreStore = create<DataStoreState>((set, get) => ({
   },
 
   updateCellValue: (tableId, rowId, columnId, value) => {
+    if (isMutationLocked()) return;
     const store = get().dataStore;
     if (!store || !store.tables[tableId]) return;
     const table = store.tables[tableId];
@@ -365,6 +371,7 @@ export const useDataStoreStore = create<DataStoreState>((set, get) => ({
   },
 
   deleteRow: (tableId, rowId) => {
+    if (isMutationLocked()) return;
     const store = get().dataStore;
     if (!store || !store.tables[tableId]) return;
     const table = store.tables[tableId];
@@ -375,6 +382,7 @@ export const useDataStoreStore = create<DataStoreState>((set, get) => ({
   },
 
   updateColumnSchema: (tableId, columnId, schema) => {
+    if (isMutationLocked()) return;
     const store = get().dataStore;
     if (!store || !store.tables[tableId]) return;
     const table = store.tables[tableId];
@@ -389,6 +397,7 @@ export const useDataStoreStore = create<DataStoreState>((set, get) => ({
   },
 
   addColumn: (tableId, schema) => {
+    if (isMutationLocked()) return null;
     const store = get().dataStore;
     if (!store || !store.tables[tableId]) return null;
     const table = store.tables[tableId];
@@ -450,6 +459,7 @@ export const useDataStoreStore = create<DataStoreState>((set, get) => ({
   },
 
   updateCell: (tableId: string, cellKey: string, cell: Cell) => {
+    if (isMutationLocked()) return;
     const store = get().dataStore;
     if (!store || !store.tables[tableId]) return;
     const table = store.tables[tableId];
@@ -470,6 +480,7 @@ export const useDataStoreStore = create<DataStoreState>((set, get) => ({
   },
 
   updateTableName: (tableId: string, name: string) => {
+    if (isMutationLocked()) return;
     const store = get().dataStore;
     if (!store || !store.tables[tableId]) return;
     const updatedTable = { ...store.tables[tableId], name, updatedAt: new Date() };
@@ -478,6 +489,7 @@ export const useDataStoreStore = create<DataStoreState>((set, get) => ({
   },
 
   deleteTable: (tableId: string) => {
+    if (isMutationLocked()) return;
     const store = get().dataStore;
     if (!store) return;
     const { [tableId]: removed, ...remainingTables } = store.tables;

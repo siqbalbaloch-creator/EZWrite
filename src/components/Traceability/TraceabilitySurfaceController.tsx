@@ -2,60 +2,100 @@ import React, {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import type { TraceabilityHandle } from '../../canvas/blockTypes';
 import { TraceabilitySurface } from './TraceabilitySurface';
 
-interface TraceabilitySurfaceControllerValue {
-  openTraceability: (payload: TraceabilityHandlePayload) => void;
-  closeTraceability: () => void;
+export type LogicViewPayload =
+  | {
+      kind: 'insight';
+      title: string;
+      handle: TraceabilityHandle;
+    }
+  | {
+      kind: 'derived_table';
+      blockId: string;
+    }
+  | {
+      kind: 'assertion';
+      assertionId: string;
+    };
+
+interface LogicViewSurfaceControllerValue {
+  openLogicView: (payload: LogicViewPayload) => void;
+  closeLogicView: () => void;
   isOpen: boolean;
+  activeModel: LogicViewPayload | null;
 }
 
-const TraceabilitySurfaceContext = createContext<TraceabilitySurfaceControllerValue>({
-  openTraceability: () => undefined,
-  closeTraceability: () => undefined,
+const TraceabilitySurfaceContext = createContext<LogicViewSurfaceControllerValue>({
+  openLogicView: () => undefined,
+  closeLogicView: () => undefined,
   isOpen: false,
+  activeModel: null,
 });
 
-export const useTraceabilitySurfaceController = (): TraceabilitySurfaceControllerValue =>
+export const useLogicViewSurfaceController = (): LogicViewSurfaceControllerValue =>
   useContext(TraceabilitySurfaceContext);
 
-export type TraceabilityHandlePayload = {
-  title: string;
-  handle: TraceabilityHandle;
-};
-
-type TraceabilitySurfaceModel = TraceabilityHandlePayload;
+type TraceabilitySurfaceModel = LogicViewPayload;
 
 export const TraceabilitySurfaceController: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const [model, setModel] = useState<TraceabilitySurfaceModel | null>(null);
+  const [overlayLane, setOverlayLane] = useState<HTMLElement | null>(null);
 
-  const closeTraceability = useCallback(() => {
+  const closeLogicView = useCallback(() => {
     setModel(null);
   }, []);
 
-  const openTraceability = useCallback((payload: TraceabilityHandlePayload) => {
+  const openLogicView = useCallback((payload: LogicViewPayload) => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('logic-view-open'));
+    }
     setModel(payload);
   }, []);
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const lane = document.getElementById('review-overlay-lane');
+    setOverlayLane(lane);
+  }, []);
+
+  useEffect(() => {
+    if (!overlayLane) return;
+    if (model) {
+      overlayLane.classList.add('review-overlay-lane--logic');
+    } else {
+      overlayLane.classList.remove('review-overlay-lane--logic');
+    }
+    return () => {
+      overlayLane.classList.remove('review-overlay-lane--logic');
+    };
+  }, [overlayLane, model]);
+
   const value = useMemo(
     () => ({
-      openTraceability,
-      closeTraceability,
+      openLogicView,
+      closeLogicView,
       isOpen: Boolean(model),
+      activeModel: model,
     }),
-    [closeTraceability, model, openTraceability],
+    [closeLogicView, model, openLogicView],
   );
+
+  const surface = <TraceabilitySurface model={model} onClose={closeLogicView} />;
+  const surfaceNode = overlayLane ? createPortal(surface, overlayLane) : surface;
 
   return (
     <TraceabilitySurfaceContext.Provider value={value}>
       {children}
-      <TraceabilitySurface model={model} onClose={closeTraceability} />
+      {surfaceNode}
     </TraceabilitySurfaceContext.Provider>
   );
 };

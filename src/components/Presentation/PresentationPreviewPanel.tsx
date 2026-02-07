@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Info, X } from 'lucide-react';
+import { Info, Lock, X } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -52,6 +52,9 @@ interface PresentationPreviewPanelProps {
   exportStatus?: { kind: 'success' | 'error'; message: string } | null;
   exportBlockedReason?: string | null;
   onReviewAssertions?: () => void;
+  onLockDocument?: () => void;
+  lockDisabledReason?: string | null;
+  isLocked?: boolean;
   condensedSlideOverrides: Record<string, string>;
   onApplyCondensation: (slideId: string, condensedText: string) => void;
   onRejectCondensation: (slideId: string) => void;
@@ -117,6 +120,7 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
   exportStatus = null,
   exportBlockedReason = null,
   onReviewAssertions,
+  isLocked = false,
   condensedSlideOverrides,
   onApplyCondensation,
   onRejectCondensation,
@@ -879,6 +883,15 @@ export const PresentationPreviewPanel: React.FC<PresentationPreviewPanelProps> =
                 </>
               ) : null}
             </p>
+          ) : null}
+          {isLocked ? (
+            <div
+              className="presentation-lock-label"
+              aria-live="polite"
+            >
+              <Lock size={14} className="presentation-lock-label__icon" />
+              <span>Document locked</span>
+            </div>
           ) : null}
           <button
             type="button"

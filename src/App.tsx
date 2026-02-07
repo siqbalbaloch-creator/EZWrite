@@ -23,7 +23,7 @@ import { ContextActionPaletteController } from './components/ContextActionPalett
 import { PresentationPreviewPanel } from './components/Presentation/PresentationPreviewPanel';
 import {
   TraceabilitySurfaceController,
-  useTraceabilitySurfaceController,
+  useLogicViewSurfaceController,
 } from './components/Traceability/TraceabilitySurfaceController';
 import {
   buildPresentationMapKey,
@@ -38,6 +38,7 @@ import {
   PresentationExportFormat,
 } from './Services/presentationPptxExporter';
 import { buildPresentationPdfBuffer } from './Services/presentationPdfExporter';
+import { buildAuditAppendixSlides } from './Services/auditAppendixBuilder';
 import {
   resolveChartBlock,
   resolveDerivedTableSourceRange,
@@ -51,13 +52,16 @@ import {
 import { SystemTopBar } from './components/SystemTopBar/SystemTopBar';
 import type { UndoRedoState } from './components/SystemTopBar/types';
 import type { Assertion } from './truth/assertions';
+import { normalizeSentenceForMatch } from './utils/sentenceUtils';
+import { useSourceRegistryStore } from './stores/sourceRegistryStore';
+import { useIsDocumentLocked } from './lockState';
 
 const VariantTraceabilityReset: React.FC<{ variant: AudienceVariant }> = ({ variant }) => {
-  const { closeTraceability } = useTraceabilitySurfaceController();
+  const { closeLogicView } = useLogicViewSurfaceController();
 
   useEffect(() => {
-    closeTraceability();
-  }, [closeTraceability, variant]);
+    closeLogicView();
+  }, [closeLogicView, variant]);
 
   return null;
 };
@@ -262,14 +266,31 @@ function App() {
     Record<string, string>
   >({});
   const [assertionFilter, setAssertionFilter] = useState<'all' | 'flagged'>('all');
+  const [assertionPanelOpen, setAssertionPanelOpen] = useState(false);
+  const [reviewSummaryOpen, setReviewSummaryOpen] = useState(false);
+  const [overlayIntent, setOverlayIntent] = useState<
+    'none' | 'assertion' | 'presentation' | 'review'
+  >('none');
+  const [overlayMode, setOverlayMode] = useState<
+    'none' | 'assertion' | 'presentation' | 'review'
+  >('none');
+  const [overlayPhase, setOverlayPhase] = useState<'idle' | 'enter' | 'active' | 'exit'>('idle');
   const [audienceVariant, setAudienceVariant] = useState<AudienceVariant>(
     DEFAULT_AUDIENCE_VARIANT,
   );
+  const isDocumentLocked = useIsDocumentLocked();
+  const [lockRequestToken, setLockRequestToken] = useState(0);
+  const [lockEligibility, setLockEligibility] = useState<{
+    eligible: boolean;
+    blockingReasons: string[];
+  }>({ eligible: false, blockingReasons: [] });
   const presentationExportStatusTimer = useRef<number | null>(null);
   const presentationMapKeyRef = useRef<string>('');
 
   // 🗄️ INITIALIZE CENTRAL DATA STORE
   const { dataStore, initDataStore } = useDataStoreStore();
+  const getTable = useDataStoreStore((state) => state.getTable);
+  const getSource = useSourceRegistryStore((state) => state.getSource);
   const assertions = useAssertionStore((state) => state.assertions);
   const evaluationResults = useAssertionStore((state) => state.evaluationResults);
   const flaggedAssertions = useMemo(
@@ -305,6 +326,7 @@ function App() {
       console.log('✅ DataStore initialized and ready');
     }
   }, [currentProjectId, dataStore, initDataStore]);
+
 
   const handlePreviewStateChange = useCallback(
     (
@@ -349,14 +371,38 @@ function App() {
     }
   }, []);
 
+  const handleReviewSummaryOpen = useCallback(() => {
+    setReviewSummaryOpen(true);
+    setAssertionPanelOpen(false);
+    resetPresentationPreviewState();
+    setOverlayIntent('review');
+  }, [resetPresentationPreviewState]);
+
+  const handleLockRequest = useCallback(() => {
+    if (isDocumentLocked) return;
+    if (!lockEligibility.eligible) return;
+    setReviewSummaryOpen(true);
+    setAssertionPanelOpen(false);
+    resetPresentationPreviewState();
+    setOverlayIntent('review');
+    setLockRequestToken((prev) => prev + 1);
+  }, [isDocumentLocked, lockEligibility.eligible, resetPresentationPreviewState]);
+
+  const handleReviewSummaryClose = useCallback(() => {
+    setReviewSummaryOpen(false);
+    setOverlayIntent('none');
+  }, []);
+
   const handlePresentationPreviewOpen = useCallback(() => {
     setHasPresentationIntent(true);
     setPresentationPreviewOpen(true);
+    setReviewSummaryOpen(false);
+    setOverlayIntent('presentation');
   }, []);
 
   const handlePresentationPreviewClose = useCallback(() => {
     resetPresentationPreviewState();
-  }, [resetPresentationPreviewState]);
+  }, [resetPresentationPreviewState, setAssertionPanelOpen, setOverlayIntent]);
 
   const handlePresentationPreviewDismiss = useCallback(() => {
     setPresentationPreviewDismissed(true);
@@ -383,13 +429,56 @@ function App() {
   const handleAssertionSelect = useCallback(
     (assertion: Assertion, mode?: 'view' | 'edit') => {
       if (typeof document === 'undefined') return;
+      setReviewSummaryOpen(false);
       const target =
         document.querySelector<HTMLElement>(
           `.qs-block-shell[data-block-id="${assertion.textBlockId}"]`,
         ) ??
-      document.querySelector<HTMLElement>(
-        `.canvas-block[data-block-id="${assertion.textBlockId}"]`,
-      );
+        document.querySelector<HTMLElement>(
+          `.canvas-block[data-block-id="${assertion.textBlockId}"]`,
+        );
+      const nodeId = assertion.anchor?.nodeId ?? '';
+      const statement = assertion.statement ?? '';
+      const normalizedStatement = normalizeSentenceForMatch(statement);
+      const findSentenceTarget = () => {
+        if (nodeId) {
+          const directMatch =
+            document.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`) ??
+            target?.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`) ??
+            null;
+          if (directMatch) return directMatch;
+        }
+        const scopedCandidates = Array.from(
+          (target ?? document).querySelectorAll<HTMLElement>(
+            '.paragraph-has-assertion, p[data-node-id]',
+          ),
+        );
+        if (!scopedCandidates.length) return null;
+        if (!normalizedStatement) {
+          return scopedCandidates[0] ?? null;
+        }
+        let bestMatch: { element: HTMLElement; score: number } | null = null;
+        scopedCandidates.forEach((element) => {
+          const normalized = normalizeSentenceForMatch(element.textContent ?? '');
+          if (!normalized) return;
+          let score = 0;
+          if (normalized === normalizedStatement) {
+            score = 3;
+          } else if (
+            normalized.includes(normalizedStatement) ||
+            normalizedStatement.includes(normalized)
+          ) {
+            score = 2;
+          }
+          if (!bestMatch || score > bestMatch.score) {
+            bestMatch = { element, score };
+          }
+        });
+        if (bestMatch && bestMatch.score > 0) {
+          return bestMatch.element;
+        }
+        return scopedCandidates[0] ?? null;
+      };
       const evaluation = evaluationResults.get(
         buildAssertionEvaluationKey(assertion.id, buildAssertionScopeKey(assertion)),
       );
@@ -401,34 +490,26 @@ function App() {
       const needsReview = assertion.sentenceStatus === 'needs_review';
       const shouldOpen =
         mode === 'edit' || isContradicted || isInsufficient || isUnbound || needsReview;
-      if (!shouldOpen) {
-        const sentenceTarget =
-          target?.querySelector<HTMLElement>(
-            `.paragraph-has-assertion[data-node-id="${assertion.anchor?.nodeId ?? ''}"]`,
-          ) ?? null;
-        const highlightTarget = sentenceTarget ?? target;
-        if (highlightTarget) {
-          const highlightClass = sentenceTarget
-            ? 'assertion-sentence-highlight'
-            : 'traceability-highlight';
-          highlightTarget.classList.add(highlightClass);
-          highlightTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          if (!sentenceTarget) {
-            highlightTarget.focus({ preventScroll: true });
-          }
-          window.setTimeout(() => {
-            highlightTarget.classList.remove(highlightClass);
-          }, 1600);
-        }
-        return;
+      if (shouldOpen) {
+        setOverlayIntent('assertion');
       }
-      if (target) {
-        target.classList.add('traceability-highlight');
-        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        target.focus({ preventScroll: true });
+      const highlightSentence = () => {
+        const sentenceTarget = findSentenceTarget();
+        if (!sentenceTarget) return false;
+        sentenceTarget.classList.add('assertion-sentence-highlight');
+        sentenceTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
         window.setTimeout(() => {
-          target.classList.remove('traceability-highlight');
-        }, 1600);
+          sentenceTarget.classList.remove('assertion-sentence-highlight');
+        }, 900);
+        return true;
+      };
+      if (!highlightSentence()) {
+        window.setTimeout(() => {
+          highlightSentence();
+        }, 120);
+      }
+      if (!shouldOpen) {
+        return;
       }
       window.dispatchEvent(
         new CustomEvent('assertion-open', {
@@ -436,7 +517,7 @@ function App() {
         }),
       );
     },
-    [evaluationResults],
+    [evaluationResults, setOverlayIntent, setReviewSummaryOpen],
   );
 
   const handleAssertionRemove = useCallback((assertion: Assertion) => {
@@ -577,10 +658,30 @@ const handlePresentationExport = useCallback(async (format: PresentationExportFo
         contentResolver,
         documentTitle: activeDoc?.title ?? 'EZWrite Presentation',
       });
+      let exportModelWithAppendix = exportModel;
+      try {
+        const auditAppendixSlides = await buildAuditAppendixSlides({
+          source: presentationSource,
+          assertions,
+          evaluationResults,
+          getTable,
+          getSource,
+        });
+        exportModelWithAppendix = {
+          ...exportModel,
+          slides: [...exportModel.slides, ...auditAppendixSlides],
+        };
+      } catch (appendixError) {
+        const message =
+          appendixError instanceof Error
+            ? appendixError.message
+            : 'Audit appendix generation failed.';
+        throw new Error(`Audit appendix generation failed: ${message}`);
+      }
       const buffer =
         format === 'pdf'
-          ? await buildPresentationPdfBuffer(exportModel)
-          : await buildPresentationPptxBuffer(exportModel);
+          ? await buildPresentationPdfBuffer(exportModelWithAppendix)
+          : await buildPresentationPptxBuffer(exportModelWithAppendix);
       const fileNameBase = sanitizeFileName(activeDoc?.title);
       const deliveryResult = await deliverPresentationFile(buffer, fileNameBase, format);
       if (!deliveryResult) {
@@ -622,6 +723,10 @@ const handlePresentationExport = useCallback(async (format: PresentationExportFo
     resolveSpreadsheetPlainText,
     setExportStatus,
     hasFlaggedAssertions,
+    assertions,
+    evaluationResults,
+    getTable,
+    getSource,
   ]);
 
   // Render appropriate editor based on document type
@@ -801,8 +906,8 @@ const handlePresentationExport = useCallback(async (format: PresentationExportFo
 
       case 'canvas': {
         const isPendingTemplate = pendingTemplate?.docId === activeDoc?.id;
-        return (
-          <CanvasEditor
+          return (
+            <CanvasEditor
             document={activeDoc}
             projectId={currentProjectId}
             onSuggestionsChange={setCanvasSuggestions}
@@ -816,6 +921,11 @@ const handlePresentationExport = useCallback(async (format: PresentationExportFo
             initialTemplateDocumentId={isPendingTemplate ? pendingTemplate?.docId ?? null : null}
             onInitialTemplateApplied={() => setPendingTemplate(null)}
             isDataDropMode={isDataDropActive}
+            onAssertionPanelOpenChange={setAssertionPanelOpen}
+            reviewOverlayMode={overlayMode}
+            onReviewSummaryClose={handleReviewSummaryClose}
+            lockRequestToken={lockRequestToken}
+            onLockEligibilityChange={setLockEligibility}
           />
         );
       }
@@ -836,6 +946,9 @@ const handlePresentationExport = useCallback(async (format: PresentationExportFo
       resetPresentationPreviewState();
       setCanvasGuidance([]);
       presentationMapKeyRef.current = '';
+      setAssertionPanelOpen(false);
+      setReviewSummaryOpen(false);
+      setOverlayIntent('none');
     }
   }, [activeDoc?.type, resetPresentationPreviewState]);
 
@@ -859,6 +972,125 @@ const handlePresentationExport = useCallback(async (format: PresentationExportFo
       resetPresentationPreviewState();
     }
   }, [presentationSuggestionEligible, presentationPreviewOpen, resetPresentationPreviewState]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleLogicViewOpen = () => {
+      setAssertionPanelOpen(false);
+      setReviewSummaryOpen(false);
+      setOverlayIntent('none');
+      resetPresentationPreviewState();
+    };
+    window.addEventListener('logic-view-open', handleLogicViewOpen as EventListener);
+    return () => {
+      window.removeEventListener('logic-view-open', handleLogicViewOpen as EventListener);
+    };
+  }, [resetPresentationPreviewState]);
+
+  const presentationEligible =
+    presentationPreviewOpen && presentationSource && presentationSuggestionEligible;
+  const lockDisabledReason = lockEligibility.eligible
+    ? null
+    : lockEligibility.blockingReasons.join('; ');
+  const canOpenReviewSummary = activeDoc?.type === 'canvas';
+
+  const previousAssertionOpenRef = useRef(assertionPanelOpen);
+  useEffect(() => {
+    const wasOpen = previousAssertionOpenRef.current;
+    if (assertionPanelOpen && !wasOpen) {
+      if (reviewSummaryOpen) {
+        setReviewSummaryOpen(false);
+      }
+      setOverlayIntent('assertion');
+    }
+    if (!assertionPanelOpen && wasOpen && overlayIntent === 'assertion') {
+      setOverlayIntent(presentationEligible ? 'presentation' : 'none');
+    }
+    previousAssertionOpenRef.current = assertionPanelOpen;
+  }, [assertionPanelOpen, overlayIntent, presentationEligible, reviewSummaryOpen]);
+
+  const canShowAssertion = assertionPanelOpen;
+  const canShowPresentation = presentationEligible;
+  const canShowReview = reviewSummaryOpen;
+  const desiredOverlayMode =
+    overlayIntent === 'review'
+      ? canShowReview
+        ? 'review'
+        : canShowPresentation
+          ? 'presentation'
+          : canShowAssertion
+            ? 'assertion'
+            : 'none'
+      : overlayIntent === 'presentation'
+        ? canShowPresentation
+          ? 'presentation'
+          : canShowReview
+            ? 'review'
+            : canShowAssertion
+              ? 'assertion'
+              : 'none'
+        : overlayIntent === 'assertion'
+          ? canShowAssertion
+            ? 'assertion'
+            : canShowReview
+              ? 'review'
+              : canShowPresentation
+                ? 'presentation'
+                : 'none'
+          : canShowReview
+            ? 'review'
+            : canShowAssertion
+              ? 'assertion'
+              : canShowPresentation
+                ? 'presentation'
+                : 'none';
+
+  useEffect(() => {
+    const durationMs = 240;
+    if (overlayMode === desiredOverlayMode) {
+      if (overlayMode === 'none') {
+        if (overlayPhase !== 'idle') {
+          setOverlayPhase('idle');
+        }
+      } else if (overlayPhase === 'idle' || overlayPhase === 'exit') {
+        setOverlayPhase('active');
+      }
+      return;
+    }
+    let exitTimer: number | null = null;
+    let enterTimer: number | null = null;
+
+    const startEnter = () => {
+      if (desiredOverlayMode === 'none') {
+        setOverlayPhase('idle');
+        return;
+      }
+      setOverlayPhase('enter');
+      enterTimer = window.setTimeout(() => {
+        setOverlayPhase('active');
+      }, durationMs);
+    };
+
+    if (overlayMode !== 'none') {
+      setOverlayPhase('exit');
+      exitTimer = window.setTimeout(() => {
+        setOverlayMode(desiredOverlayMode);
+        startEnter();
+      }, durationMs);
+    } else {
+      setOverlayMode(desiredOverlayMode);
+      startEnter();
+    }
+
+    return () => {
+      if (exitTimer) {
+        window.clearTimeout(exitTimer);
+      }
+      if (enterTimer) {
+        window.clearTimeout(enterTimer);
+      }
+    };
+  }, [desiredOverlayMode, overlayMode, overlayPhase]);
 
   const workspaceContent = (
     <div className="h-screen flex flex-col bg-white overflow-hidden">
@@ -920,41 +1152,55 @@ const handlePresentationExport = useCallback(async (format: PresentationExportFo
             undoRedoState={toolbarState}
             currentView={audienceVariant}
             onViewChange={setAudienceVariant}
+            onReviewSummaryOpen={
+              canOpenReviewSummary ? handleReviewSummaryOpen : undefined
+            }
+            reviewSummaryActive={reviewSummaryOpen}
           />
-          <div
-            className={`flex-1 overflow-hidden editor-mode-shell ${
-              activeDoc?.type === 'spreadsheet' ? 'bg-white' : 'bg-[#F2F2F2]'
-            }`}
-            data-editor-mode={activeDoc?.type || 'none'}
-          >
-            <div key={activeDoc?.id || 'none'} className="editor-mode-frame">
-              {renderEditor()}
+          <div className="editor-overlay-shell">
+            <div
+              className={`flex-1 overflow-hidden editor-mode-shell ${
+                activeDoc?.type === 'spreadsheet' ? 'bg-white' : 'bg-[#F2F2F2]'
+              }`}
+              data-editor-mode={activeDoc?.type || 'none'}
+            >
+              <div key={activeDoc?.id || 'none'} className="editor-mode-frame">
+                {renderEditor()}
+              </div>
+            </div>
+            <div
+              id="review-overlay-lane"
+              className={`review-overlay-lane review-overlay-lane--${overlayPhase} ${
+                overlayMode !== 'none' ? 'review-overlay-lane--active' : ''
+              }`}
+            >
+              {overlayMode === 'presentation' && presentationSource && (
+                <PresentationPreviewPanel
+                  source={presentationSource}
+                  tone={presentationTone}
+                  removedSlideIds={removedSlideIds}
+                  onToggleSlide={handleTogglePresentationSlide}
+                  onToneChange={setPresentationTone}
+                  onClose={handlePresentationPreviewClose}
+                  onExport={handlePresentationExport}
+                  exportDisabled={includedSlideCount === 0}
+                  exportBlockedReason={exportBlockedReason}
+                  exportStatus={presentationExportStatus}
+                  onReviewAssertions={handleReviewAssertions}
+                  onLockDocument={handleLockRequest}
+                  lockDisabledReason={lockDisabledReason}
+                  isLocked={isDocumentLocked}
+                  condensedSlideOverrides={presentationCondensedOverrides}
+                  onApplyCondensation={handleApplyCondensation}
+                  onRejectCondensation={handleRejectCondensation}
+                />
+              )}
             </div>
           </div>
         </div>
       </div>
 
       <TableOfContents />
-        {presentationPreviewOpen &&
-        presentationSource &&
-        presentationSuggestionEligible && (
-          <PresentationPreviewPanel
-            source={presentationSource}
-            tone={presentationTone}
-            removedSlideIds={removedSlideIds}
-            onToggleSlide={handleTogglePresentationSlide}
-            onToneChange={setPresentationTone}
-            onClose={handlePresentationPreviewClose}
-            onExport={handlePresentationExport}
-            exportDisabled={includedSlideCount === 0}
-            exportBlockedReason={exportBlockedReason}
-            exportStatus={presentationExportStatus}
-            onReviewAssertions={handleReviewAssertions}
-            condensedSlideOverrides={presentationCondensedOverrides}
-            onApplyCondensation={handleApplyCondensation}
-            onRejectCondensation={handleRejectCondensation}
-          />
-        )}
     </div>
   );
 

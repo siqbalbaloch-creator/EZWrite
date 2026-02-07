@@ -42,16 +42,21 @@ import {
 } from './audienceVariants';
 import { TextContext, AssertionSelectionPayload } from './textContext';
 import { TextActionHandler } from '../ai/previewTypes';
+import { useLogicViewSurfaceController } from '../components/Traceability/TraceabilitySurfaceController';
+import { useIsDocumentLocked } from '../lockState';
 import {
   GripVertical,
   Trash2,
   Layers,
   Download,
   Type,
+  Target,
   BarChart3,
   Table2,
   Lightbulb,
   LayoutGrid,
+  RefreshCw,
+  Search,
 } from 'lucide-react';
 const BLOCK_TYPE_OPTIONS: BlockType[] = [
   'text',
@@ -136,6 +141,7 @@ interface CanvasSectionRendererProps {
   ) => void;
   onDerivedTableComputeFingerprint?: (blockId: string | null) => string | null;
   pendingAssertionNodeId?: string | null;
+  insightEligibility?: boolean;
 }
 
 interface BlockItemProps {
@@ -235,6 +241,11 @@ const BlockItem: React.FC<BlockItemProps> = ({
   const portalHostRef = useRef<HTMLElement | null>(null);
   const isTextBlock = block.type === 'text';
   const isSpreadsheetBlock = block.type === 'spreadsheet';
+  const isDerivedTableBlock = block.type === 'derived_table';
+  const isInsightBlock = block.type === 'insight';
+  const insightBlock = isInsightBlock ? (block as InsightBlock) : null;
+  const hasTraceability = Boolean(insightBlock?.traceabilityHandle);
+  const { openLogicView, closeLogicView, activeModel } = useLogicViewSurfaceController();
   const showTitle = block.showTitle === true;
   const titlePlaceholder = DEFAULT_BLOCK_TITLES[block.type];
   const rawTitle = block.title ?? '';
@@ -289,6 +300,38 @@ const BlockItem: React.FC<BlockItemProps> = ({
     setIsConfirming(true);
   };
 
+  const handleIntentClick = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (!isDerivedTableBlock || typeof window === 'undefined') return;
+    window.dispatchEvent(
+      new CustomEvent('derived-table-intent-edit', {
+        detail: { blockId: block.id },
+      }),
+    );
+  };
+
+  const handleDerivedInspect = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (!isDerivedTableBlock) return;
+    if (activeModel?.kind === 'derived_table' && activeModel.blockId === block.id) {
+      closeLogicView();
+      return;
+    }
+    openLogicView({ kind: 'derived_table', blockId: block.id });
+  };
+
+  const handleInsightAction = (
+    action: 'regenerate' | 'traceability',
+  ) => (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (!isInsightBlock || typeof window === 'undefined') return;
+    window.dispatchEvent(
+      new CustomEvent('insight-block-action', {
+        detail: { blockId: block.id, action },
+      }),
+    );
+  };
+
   const wrapperClassName = `canvas-block-shell${focusedBlockId === block.id ? ' is-focused' : ''}${showTitle ? ' has-heading' : ''}`;
   return (
     <div className={wrapperClassName}>
@@ -341,6 +384,55 @@ const BlockItem: React.FC<BlockItemProps> = ({
             >
               <Layers size={16} />
             </button>
+          ) : null}
+          {isDerivedTableBlock ? (
+            <>
+              <button
+                type="button"
+                className="canvas-block-intent-btn"
+                aria-label="Edit intent"
+                data-tooltip="Intent"
+                data-tooltip-delay="300"
+                onClick={handleIntentClick}
+              >
+                <Target size={16} />
+              </button>
+              <button
+                type="button"
+                className="canvas-block-intent-btn"
+                aria-label="Show my work"
+                data-tooltip="Show my work"
+                data-tooltip-delay="300"
+                onClick={handleDerivedInspect}
+              >
+                <Search size={16} />
+              </button>
+            </>
+          ) : null}
+          {isInsightBlock ? (
+            <>
+              <button
+                type="button"
+                className="canvas-block-intent-btn"
+                aria-label="Regenerate insight"
+                data-tooltip="Regenerate"
+                data-tooltip-delay="300"
+                onClick={handleInsightAction('regenerate')}
+              >
+                <RefreshCw size={16} />
+              </button>
+              <button
+                type="button"
+                className="canvas-block-intent-btn"
+                aria-label="Show my work"
+                data-tooltip="Show my work"
+                data-tooltip-delay="300"
+                onClick={handleInsightAction('traceability')}
+                disabled={!hasTraceability}
+              >
+                <Search size={16} />
+              </button>
+            </>
           ) : null}
           <div className="canvas-block-delete-wrapper">
             <button
@@ -534,12 +626,27 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
   onRequestNormalizeStructure,
   variantMode = DEFAULT_AUDIENCE_VARIANT,
   onRequestAddSection,
+  insightEligibility,
 }) => {
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
   );
-  const showControls = variantMode === 'detailed';
+  const isLocked = useIsDocumentLocked();
+  const showControls = variantMode === 'detailed' && !isLocked;
+  const insightAllowed = insightEligibility !== false;
+  const filterInsightBlocks = useCallback(
+    (blocks: BaseBlock[]) =>
+      insightAllowed ? blocks : blocks.filter((block) => block.type !== 'insight'),
+    [insightAllowed],
+  );
+  const availableBlockTypes = useMemo(
+    () =>
+      insightAllowed
+        ? BLOCK_TYPE_OPTIONS
+        : BLOCK_TYPE_OPTIONS.filter((type) => type !== 'insight'),
+    [insightAllowed],
+  );
   const isExecutiveChartRenderable = useCallback(
     (block: BaseBlock, derivedTableById: Map<string, DerivedTableBlock>) => {
     if (block.type !== 'chart') return false;
@@ -603,8 +710,9 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
   );
   const projectBlocks = useCallback(
     (blocks: BaseBlock[]) => {
+      const gatedBlocks = filterInsightBlocks(blocks);
       if (variantMode === 'executive') {
-        return blocks.filter(
+        return gatedBlocks.filter(
           (block) =>
             block.type === 'compound' ||
             block.type === 'insight' ||
@@ -612,13 +720,13 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
         );
       }
       if (variantMode === 'board') {
-        return blocks.filter(
+        return gatedBlocks.filter(
           (block) => block.type === 'compound' || block.type !== 'spreadsheet',
         );
       }
-      return blocks;
+      return gatedBlocks;
     },
-    [variantMode],
+    [filterInsightBlocks, variantMode],
   );
 
   const renderSections = useMemo(() => {
@@ -649,7 +757,8 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
         };
       }
 
-      const visibleBlocks = section.blocks.filter((block) => {
+      const executiveBlocks = filterInsightBlocks(section.blocks);
+      const visibleBlocks = executiveBlocks.filter((block) => {
         if (childIds.has(block.id)) return false;
         if (block.type === 'compound') return true;
         if (block.type === 'insight') return true;
@@ -684,6 +793,7 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
     }
     return projected.filter((entry) => entry.blocks.length > 0);
   }, [
+    filterInsightBlocks,
     getDerivedTableDependencies,
     isExecutiveChartRenderable,
     orderedSections,
@@ -694,13 +804,13 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
   const handleDragEnd = (
     sectionId: string,
     event: DragEndEvent,
-    visibleBlocks: BaseBlock[],
+    indexById: Map<string, number>,
   ) => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    const fromIndex = visibleBlocks.findIndex((block) => block.id === active.id);
-    const toIndex = visibleBlocks.findIndex((block) => block.id === over.id);
-    if (fromIndex === -1 || toIndex === -1) return;
+    const fromIndex = indexById.get(String(active.id));
+    const toIndex = indexById.get(String(over.id));
+    if (typeof fromIndex !== 'number' || typeof toIndex !== 'number') return;
     onReorderBlock?.(sectionId, fromIndex, toIndex);
   };
 
@@ -719,7 +829,7 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
 
   const renderBlockTypeMenu = (sectionId: string) => (
     <div className="canvas-add-menu" role="menu">
-      {BLOCK_TYPE_OPTIONS.map((type) => (
+      {availableBlockTypes.map((type) => (
         <button
           key={type}
           type="button"
@@ -838,11 +948,11 @@ export const CanvasSectionRenderer: React.FC<CanvasSectionRendererProps> = ({
                 readOnly={!showControls}
               />
 
-              <DndContext
-                sensors={sensors}
-                collisionDetection={closestCorners}
-                onDragEnd={(event) => handleDragEnd(section.id, event, blocks)}
-              >
+                <DndContext
+                  sensors={sensors}
+                  collisionDetection={closestCorners}
+                  onDragEnd={(event) => handleDragEnd(section.id, event, blockIndexById)}
+                >
                 <SortableContext
                   items={blocks.map((block) => block.id)}
                   strategy={verticalListSortingStrategy}

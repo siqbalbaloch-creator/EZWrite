@@ -28,6 +28,181 @@ const INVALID_SOURCE_MESSAGE = 'Insights can only be generated from summaries or
 const UNASSIGNED_MESSAGE = 'Insight placeholder (source: unassigned)';
 const SOURCE_UNAVAILABLE_MESSAGE = 'Source unavailable';
 const GENERATING_MESSAGE = 'Generating insight...';
+const PROPOSAL_OPENINGS = [
+  /^The data indicates that\b/i,
+  /^Observed values show\b/i,
+  /^Results suggest\b/i,
+  /^A comparison shows\b/i,
+  /^Observed patterns show\b/i,
+];
+const FORBIDDEN_CAUSAL = [
+  /\bbecause\b/i,
+  /\bcaused by\b/i,
+  /\bdue to\b/i,
+  /\bdriven by\b/i,
+  /\bleads to\b/i,
+  /\bresulting from\b/i,
+  /\bresulted from\b/i,
+];
+const FORBIDDEN_EXPLANATIONS = [
+  /\bmarket\b/i,
+  /\bdemand\b/i,
+  /\bpricing\b/i,
+  /\bstrategy\b/i,
+  /\bcustomer\b/i,
+  /\bcompetition\b/i,
+  /\befficiency\b/i,
+  /\boperations\b/i,
+];
+const FORBIDDEN_INTERPRETIVE = [
+  /\bthis implies\b/i,
+  /\bthis explains\b/i,
+  /\bthis means that\b/i,
+];
+const FORBIDDEN_SPECULATIVE = [
+  /\bmay indicate\b/i,
+  /\blikely\b/i,
+  /\bpotentially\b/i,
+  /\bappears to be driven\b/i,
+  /\bcould suggest why\b/i,
+];
+const FORBIDDEN_AUTHORITATIVE = [
+  /\bthis proves\b/i,
+  /\bthis confirms\b/i,
+  /\bclearly shows\b/i,
+  /\bdemonstrates\b/i,
+  /\bproves\b/i,
+  /\bconfirms\b/i,
+];
+const FORBIDDEN_RECOMMENDATIONS = [
+  /\bshould\b/i,
+  /\brecommend(?:s|ed|ation)?\b/i,
+  /\bnext step(?:s)?\b/i,
+];
+const FORBIDDEN_PATTERNS = [
+  ...FORBIDDEN_CAUSAL,
+  ...FORBIDDEN_EXPLANATIONS,
+  ...FORBIDDEN_INTERPRETIVE,
+  ...FORBIDDEN_SPECULATIVE,
+  ...FORBIDDEN_AUTHORITATIVE,
+  ...FORBIDDEN_RECOMMENDATIONS,
+];
+const SOFTENED_REMOVALS: Array<[RegExp, string]> = [
+  [/\bclearly\b/gi, ''],
+];
+
+const rewriteBusinessTerms = (value: string) => {
+  let next = value;
+  const hasRevenue = /\brevenue\b/i.test(next);
+  next = next.replace(/\bperformance gap\b/gi, 'value gap');
+  next = next.replace(/\bperformance hierarchy\b/gi, 'ranking');
+  next = next.replace(/\bperformance\b/gi, hasRevenue ? 'ranking' : 'value');
+  next = next.replace(/\boutperforming\b/gi, 'higher than');
+  next = next.replace(/\boutperforms\b/gi, 'is higher than');
+  next = next.replace(/\boutperformed\b/gi, 'was higher than');
+  next = next.replace(/\boutperform\b/gi, 'higher than');
+  next = next.replace(/\bcommercially\b/gi, 'revenue');
+  next = next.replace(/\bcommercial\b/gi, 'revenue');
+  return next;
+};
+
+const lowerCaseFirstLetter = (value: string) => {
+  for (let i = 0; i < value.length; i += 1) {
+    const char = value[i];
+    if (/[A-Za-z]/.test(char)) {
+      const lowered = char.toLowerCase();
+      if (lowered === char) return value;
+      return `${value.slice(0, i)}${lowered}${value.slice(i + 1)}`;
+    }
+  }
+  return value;
+};
+
+const stripCausalClause = (value: string) => {
+  const separators = [
+    /\bbecause\b/i,
+    /\bdue to\b/i,
+    /\bcaused by\b/i,
+    /\bdriven by\b/i,
+    /\bresulting from\b/i,
+    /\bresulted from\b/i,
+    /\bleads to\b/i,
+  ];
+  let next = value;
+  separators.forEach((pattern) => {
+    const index = next.search(pattern);
+    if (index > 0) {
+      next = next.slice(0, index).trim();
+    }
+  });
+  return next;
+};
+
+const normalizeProposalParagraph = (value: string) => {
+  let next = value.trim();
+  if (!next) return null;
+  next = rewriteBusinessTerms(next);
+  const sentences = next.match(/[^.!?]+[.!?]?/g) ?? [];
+  const sanitizedSentences = sentences
+    .map((sentence) => {
+      let cleaned = sentence.trim();
+      if (!cleaned) return null;
+      cleaned = rewriteBusinessTerms(cleaned);
+      SOFTENED_REMOVALS.forEach(([pattern, replacement]) => {
+        cleaned = cleaned.replace(pattern, replacement);
+      });
+      if (FORBIDDEN_SPECULATIVE.some((pattern) => pattern.test(cleaned))) {
+        return null;
+      }
+      if (FORBIDDEN_EXPLANATIONS.some((pattern) => pattern.test(cleaned))) {
+        return null;
+      }
+      if (FORBIDDEN_AUTHORITATIVE.some((pattern) => pattern.test(cleaned))) {
+        return null;
+      }
+      if (FORBIDDEN_RECOMMENDATIONS.some((pattern) => pattern.test(cleaned))) {
+        return null;
+      }
+      cleaned = stripCausalClause(cleaned);
+      cleaned = cleaned.replace(/\s+([,.;:!?])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+      if (!cleaned) return null;
+      if (FORBIDDEN_PATTERNS.some((pattern) => pattern.test(cleaned))) return null;
+      return cleaned;
+    })
+    .filter((sentence): sentence is string => Boolean(sentence));
+  if (sanitizedSentences.length === 0) return null;
+  next = sanitizedSentences.join(' ').trim();
+  if (!next) return null;
+  const hasOpening = PROPOSAL_OPENINGS.some((pattern) => pattern.test(next));
+  if (!hasOpening) {
+    next = `The data indicates that ${lowerCaseFirstLetter(next)}`;
+  }
+  next = next.replace(/\s+([,.;:!?])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+  next = next.replace(/\b(that|which|while|and|but)\s*$/i, '').trim();
+  if (!next) return null;
+  if (FORBIDDEN_PATTERNS.some((pattern) => pattern.test(next))) return null;
+  return next;
+};
+
+const normalizeInsightTitle = (value: string) => {
+  let next = value.trim();
+  if (!next) return '';
+  next = rewriteBusinessTerms(next);
+  FORBIDDEN_PATTERNS.forEach((pattern) => {
+    next = next.replace(pattern, '');
+  });
+  next = next.replace(/\s{2,}/g, ' ').replace(/\s+([,.;:!?])/g, '$1').trim();
+  return next;
+};
+
+const normalizeProposalParagraphs = (paragraphs: string[]) => {
+  const normalized = paragraphs
+    .map((paragraph) => normalizeProposalParagraph(paragraph))
+    .filter((paragraph): paragraph is string => Boolean(paragraph));
+  if (normalized.length === 0) return null;
+  if (normalized.length !== paragraphs.length) return null;
+  return normalized;
+};
 
 type ResolvedSource =
   | { state: 'unassigned'; message: string }
@@ -142,45 +317,30 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
 
   const [insightState, setInsightState] = useState(latestStateRef.current);
   const manualTitle = (block.manualTitle ?? '').trim();
+  const proposalManualTitle = useMemo(
+    () => normalizeInsightTitle(manualTitle),
+    [manualTitle],
+  );
+  const proposalGeneratedTitle = useMemo(
+    () => normalizeInsightTitle(insightState.title ?? ''),
+    [insightState.title],
+  );
   const manualParagraphs = (block.manualParagraphs ?? [])
     .map((paragraph) => paragraph.trim())
     .filter(Boolean);
   const hasManualOverride = Boolean(manualTitle && manualParagraphs.length > 0);
-  const hasInsightContent =
-    hasManualOverride ||
-    Boolean(insightState.title && insightState.paragraphs.length > 0);
+  const proposalManualParagraphs = useMemo(
+    () => normalizeProposalParagraphs(manualParagraphs),
+    [manualParagraphs],
+  );
+  const proposalGeneratedParagraphs = useMemo(
+    () => normalizeProposalParagraphs(insightState.paragraphs ?? []),
+    [insightState.paragraphs],
+  );
 
   useEffect(() => {
     latestStateRef.current = insightState;
   }, [insightState]);
-
-  useEffect(() => {
-    if (hasManualOverride) {
-      registerInsightContent(block.id, {
-        title: manualTitle,
-        paragraphs: manualParagraphs,
-      });
-      return;
-    }
-    const hasContent = Boolean(
-      insightState.title && insightState.paragraphs.length > 0,
-    );
-    if (hasContent) {
-      registerInsightContent(block.id, {
-        title: insightState.title,
-        paragraphs: insightState.paragraphs,
-      });
-      return;
-    }
-    clearInsightContent(block.id);
-  }, [
-    block.id,
-    hasManualOverride,
-    insightState.paragraphs,
-    insightState.title,
-    manualParagraphs,
-    manualTitle,
-  ]);
 
   useEffect(
     () => () => {
@@ -247,6 +407,55 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
     }`;
     return { state: 'ready', signature, payload };
   }, [block.sourceBlockId, getById, getChartById, resolveSourceType]);
+
+  const resolved = resolveSource();
+  const canExposeEvidence = resolved.state === 'ready';
+  const hasProposalManualContent = Boolean(
+    proposalManualTitle &&
+      proposalManualParagraphs &&
+      proposalManualParagraphs.length > 0,
+  );
+  const hasProposalGeneratedContent = Boolean(
+    proposalGeneratedTitle &&
+      proposalGeneratedParagraphs &&
+      proposalGeneratedParagraphs.length > 0,
+  );
+  const hasInsightContent =
+    canExposeEvidence && (hasProposalManualContent || hasProposalGeneratedContent);
+
+  useEffect(() => {
+    if (!hasInsightContent) {
+      clearInsightContent(block.id);
+      return;
+    }
+    if (hasProposalManualContent && proposalManualParagraphs) {
+      registerInsightContent(block.id, {
+        title: proposalManualTitle || 'Insight',
+        paragraphs: proposalManualParagraphs,
+      });
+      return;
+    }
+    if (!proposalGeneratedParagraphs) {
+      clearInsightContent(block.id);
+      return;
+    }
+    registerInsightContent(block.id, {
+      title: proposalGeneratedTitle || 'Insight',
+      paragraphs: proposalGeneratedParagraphs,
+    });
+  }, [
+    block.id,
+    hasInsightContent,
+    hasProposalManualContent,
+    insightState.paragraphs,
+    insightState.title,
+    manualParagraphs,
+    manualTitle,
+    proposalGeneratedTitle,
+    proposalManualTitle,
+    proposalGeneratedParagraphs,
+    proposalManualParagraphs,
+  ]);
 
   const buildTraceabilityHandle = useCallback((): TraceabilityHandle | null => {
     if (!hasInsightContent) return null;
@@ -359,8 +568,6 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
     },
     [],
   );
-
-  const resolved = resolveSource();
 
   useEffect(() => {
     if (
@@ -504,9 +711,6 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
   const canRegenerate = resolved.state === 'ready';
 
   const display: InsightDisplay = useMemo(() => {
-    const hasContent = hasManualOverride
-      ? true
-      : Boolean(insightState.title && insightState.paragraphs.length > 0);
     if (resolved.state === 'invalid' || resolved.state === 'missing') {
       return { mode: 'placeholder', message: resolved.message };
     }
@@ -521,18 +725,18 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
         paragraphs: insightState.paragraphs,
       };
     }
-    if (hasManualOverride) {
+    if (canExposeEvidence && hasProposalManualContent && proposalManualParagraphs) {
       return {
         mode: 'content',
-        title: manualTitle,
-        paragraphs: manualParagraphs,
+        title: proposalManualTitle || 'Insight',
+        paragraphs: proposalManualParagraphs,
       };
     }
-    if (hasContent) {
+    if (canExposeEvidence && hasProposalGeneratedContent && proposalGeneratedParagraphs) {
       return {
         mode: 'content',
-        title: insightState.title,
-        paragraphs: insightState.paragraphs,
+        title: proposalGeneratedTitle || 'Insight',
+        paragraphs: proposalGeneratedParagraphs,
       };
     }
     if (resolved.state === 'blocked') {
@@ -545,10 +749,23 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
       };
     }
     return { mode: 'placeholder', message: INSIGHT_FAILURE_MESSAGE };
-  }, [insightState, resolved]);
+  }, [
+    canExposeEvidence,
+    hasProposalGeneratedContent,
+    hasProposalManualContent,
+    insightState,
+    manualParagraphs,
+    manualTitle,
+    proposalGeneratedParagraphs,
+    proposalGeneratedTitle,
+    proposalManualParagraphs,
+    proposalManualTitle,
+    resolved,
+  ]);
 
   return (
     <InsightBlockView
+      blockId={block.id}
       traceabilityHandle={block.traceabilityHandle ?? null}
       selectedValue={selectedValue}
       derivedOptions={derivedOptions}
@@ -558,7 +775,6 @@ export const InsightBlockContainer: React.FC<InsightBlockContainerProps> = ({
       isRegenerating={isRegenerating}
       onSourceChange={handleSourceChange}
       onRegenerate={handleRegenerate}
-      onRequestDelete={onRequestDelete}
     />
   );
 };

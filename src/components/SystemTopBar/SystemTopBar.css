@@ -59,3 +59,25 @@
 .system-top-bar-filler {
   flex: 1;
 }
+
+.system-top-bar-review-btn {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.6);
+  background: #ffffff;
+  color: #1f2937;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.system-top-bar-review-btn.active {
+  border-color: rgba(15, 118, 110, 0.5);
+  background: rgba(15, 118, 110, 0.08);
+  color: #0f766e;
+}
+
+.system-top-bar-review-btn:hover {
+  border-color: rgba(37, 99, 235, 0.4);
+}

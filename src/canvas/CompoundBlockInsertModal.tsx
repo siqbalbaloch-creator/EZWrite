@@ -4,6 +4,7 @@ import type {
   BlockType,
   CompoundLayoutType,
 } from './blockTypes';
+import { formatBlockReferenceLabel } from '../utils/blockDisplay';
 import './CompoundBlockInsertModal.css';
 
 export type CompoundSlotSelection =
@@ -76,30 +77,16 @@ const LAYOUT_CONFIG: Record<
   },
 };
 
-const stripHtml = (value: string) => value.replace(/<[^>]+>/g, '').trim();
-
 const formatBlockLabel = (block: BaseBlock) => {
-  const suffix = block.id.slice(-6);
-  switch (block.type) {
-    case 'text': {
-      const text = stripHtml((block as { content?: string }).content ?? '');
-      return `${text.slice(0, 48) || 'Text'} - ${suffix}`;
-    }
-    case 'derived_table': {
-      const title = (block as { title?: string }).title ?? '';
-      return `${title.trim() || 'Derived table'} - ${suffix}`;
-    }
-    case 'spreadsheet':
-      return `Spreadsheet - ${suffix}`;
-    case 'chart':
-      return `Chart - ${suffix}`;
-    case 'insight': {
-      const title = (block as { manualTitle?: string }).manualTitle ?? '';
-      return `${title.trim() || 'Insight'} - ${suffix}`;
-    }
-    default:
-      return `Block - ${suffix}`;
-  }
+  const title =
+    (block as { title?: string }).title ??
+    (block as { manualTitle?: string }).manualTitle ??
+    '';
+  return formatBlockReferenceLabel({
+    title,
+    type: block.type,
+    blockId: block.id,
+  });
 };
 
 const createDefaultSelection = (

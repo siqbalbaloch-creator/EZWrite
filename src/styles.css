@@ -342,6 +342,94 @@ body {
   margin-top: 4px;
 }
 
+.derived-table-intent-row {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.derived-table-intent-label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: rgba(15, 23, 42, 0.5);
+}
+
+.derived-table-intent-value {
+  font-size: 0.85rem;
+  color: #0f172a;
+  font-weight: 500;
+}
+
+.derived-table-intent-editor {
+  margin-top: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 10px;
+  padding: 12px;
+  background: #f8fafc;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.derived-table-intent-input {
+  width: 100%;
+  border: 1px solid rgba(15, 23, 42, 0.15);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 0.85rem;
+  font-family: inherit;
+  resize: vertical;
+  min-height: 54px;
+  background: #ffffff;
+}
+
+.derived-table-intent-input:focus {
+  outline: none;
+  border-color: rgba(59, 130, 246, 0.45);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.15);
+}
+
+.derived-table-intent-cancel {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  border: none;
+  background: transparent;
+  color: rgba(15, 23, 42, 0.5);
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.derived-table-intent-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.derived-table-intent-suggestion {
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 0.75rem;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.derived-table-intent-suggestion:hover {
+  border-color: rgba(59, 130, 246, 0.35);
+  color: #1d4ed8;
+}
+
+.derived-table-intent-hint {
+  font-size: 0.72rem;
+  color: rgba(15, 23, 42, 0.6);
+}
+
 .derived-table-regenerate {
   border: none;
   background: transparent;
@@ -1011,4 +1099,61 @@ body {
   font-size: 0.85rem;
   color: #64748b;
   flex-wrap: wrap;
+}
+
+/* Review overlay lane (right-side panels) */
+.editor-overlay-shell {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+}
+
+.review-overlay-lane {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 360px;
+  z-index: 2200;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  pointer-events: none;
+  transform: translateX(100%);
+  transition: transform 240ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.review-overlay-lane.review-overlay-lane--enter,
+.review-overlay-lane.review-overlay-lane--active {
+  transform: translateX(0);
+}
+
+.review-overlay-lane.review-overlay-lane--exit {
+  transform: translateX(100%);
+}
+
+.review-overlay-lane.review-overlay-lane--active {
+  pointer-events: auto;
+}
+
+.review-overlay-lane > * {
+  width: 100%;
+  height: 100%;
+  pointer-events: auto;
+}
+
+.review-overlay-lane.review-overlay-lane--logic {
+  transform: translateX(0);
+  pointer-events: auto;
+  align-items: flex-start;
+}
+
+.review-overlay-lane.review-overlay-lane--logic > *:not(.traceability-surface) {
+  display: none;
+}
+
+.review-overlay-lane.review-overlay-lane--logic > .traceability-surface {
+  height: auto;
+  max-height: 100%;
 }

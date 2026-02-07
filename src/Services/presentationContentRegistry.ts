@@ -321,3 +321,8 @@ export const resolveSpreadsheetPlainText = (blockId: string): string => {
   if (!assertValidBlockId(blockId, 'resolveSpreadsheetPlainText')) return '';
   return spreadsheetIndex.get(blockId) ?? '';
 };
+
+export const resolveBlockById = (blockId: string): BaseBlock | null => {
+  if (!assertValidBlockId(blockId, 'resolveBlockById')) return null;
+  return blockIndex.get(blockId) ?? null;
+};

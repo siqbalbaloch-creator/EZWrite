@@ -1,0 +1,409 @@
+.canvas-section-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.canvas-editor-shell[data-variant-mode="executive"] .canvas-section-list {
+  gap: 14px;
+}
+
+.canvas-editor-shell[data-variant-mode="board"] .canvas-section-list {
+  gap: 18px;
+}
+
+.canvas-section {
+  width: 100%;
+  /* Keep section spacing quiet so the canvas reads like a continuous document. */
+  padding: 20px 0 24px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.canvas-editor-shell[data-variant-mode="executive"] .canvas-section {
+  padding: 12px 0 16px;
+}
+
+.canvas-editor-shell[data-variant-mode="board"] .canvas-section {
+  padding: 16px 0 20px;
+}
+
+.canvas-section-title-input {
+  width: 100%;
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.35;
+  border: none;
+  background: transparent;
+  color: #0f172a;
+  padding: 0;
+  outline: none;
+  letter-spacing: 0.008em;
+}
+
+.canvas-editor-shell[data-variant-mode="executive"] .canvas-section-title-input {
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.canvas-section-title-input:focus {
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.canvas-section-block-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  /* Single, consistent rhythm between blocks. */
+  gap: 20px;
+  margin-top: 16px;
+}
+
+.canvas-executive-supporting {
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  margin: 0;
+  padding: 0;
+}
+
+.canvas-executive-supporting-block {
+  height: 0;
+  overflow: hidden;
+}
+
+.canvas-editor-shell[data-variant-mode="executive"] .canvas-section-block-list {
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.canvas-editor-shell[data-variant-mode="board"] .canvas-section-block-list {
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.canvas-section-block-placeholder {
+  padding: 16px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background-color: #f8fafc;
+  color: #475569;
+  font-size: 0.92rem;
+}
+
+.canvas-block-action-rail {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  gap: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+  z-index: 3;
+}
+
+.canvas-block:hover .canvas-block-action-rail,
+.canvas-block.is-focused .canvas-block-action-rail {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Non-focused chrome stays quieter, surfacing only on hover. */
+.qs-block-shell.is-unfocused .canvas-block:hover .canvas-block-action-rail {
+  opacity: 0.85;
+}
+
+.canvas-block-action-rail button {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: none;
+  background: rgba(15, 23, 42, 0.08);
+  color: #0f172a;
+  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 180ms ease;
+}
+
+.qs-block-shell.is-unfocused .canvas-block-action-rail button {
+  /* Soften action chrome when the block isn't focused. */
+  background: rgba(15, 23, 42, 0.05);
+  color: rgba(15, 23, 42, 0.7);
+}
+
+.qs-block-shell.is-unfocused .canvas-block:hover .canvas-block-action-rail button {
+  background: rgba(15, 23, 42, 0.08);
+  color: #0f172a;
+}
+
+.canvas-block-action-rail button:hover {
+  background: rgba(15, 23, 42, 0.18);
+}
+
+.canvas-block-handle {
+  cursor: grab;
+}
+
+.canvas-block-remove-btn {
+  color: #b91c1c;
+}
+
+.canvas-block-delete-wrapper {
+  position: relative;
+  z-index: 5;
+}
+
+.canvas-block-confirmation {
+  position: absolute;
+  background: rgba(15, 23, 42, 0.95);
+  color: #f8fafc;
+  border-radius: 10px;
+  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  box-shadow: 0 12px 20px rgba(15, 23, 42, 0.4);
+  z-index: 6;
+  transform: translateX(calc(-100% - 4px));
+}
+
+.canvas-block-confirmation button {
+  border: none;
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+
+.canvas-suggestion-indicator {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(59,130,246,0.9), rgba(37,99,235,0.2));
+  position: absolute;
+  top: 4px;
+  right: -4px;
+  pointer-events: none;
+  box-shadow: 0 0 8px rgba(37, 99, 235, 0.6);
+}
+
+.canvas-block-confirmation button:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.canvas-block-content {
+  min-height: 60px;
+  min-width: 0;
+  padding: 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  position: relative;
+  background: transparent;
+  border-radius: 8px;
+  transition: background 180ms ease, box-shadow 180ms ease;
+}
+
+.canvas-editor-shell[data-variant-mode="executive"] .canvas-block-content {
+  padding: 8px 10px;
+}
+
+.canvas-editor-shell[data-variant-mode="board"] .canvas-block-content {
+  padding: 10px 12px;
+}
+
+.canvas-section-add-blocks {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.canvas-add-menu {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.canvas-add-menu-btn {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #d1d5db;
+  background: transparent;
+  color: #1f2937;
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.canvas-add-menu-btn:hover {
+  border-color: #9ca3af;
+  background-color: #f3f5f9;
+}
+
+.canvas-section-add-block-button {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #d1d5db;
+  background: transparent;
+  color: #1f2937;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.canvas-section-add-block-button:hover {
+  border-color: #9ca3af;
+  background-color: #f3f5f9;
+}
+
+.canvas-spreadsheet-block {
+  width: 100%;
+  background: transparent;
+  min-height: 520px;
+  padding: 12px 0;
+  margin-bottom: 4px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.canvas-spreadsheet-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 4px 8px 10px;
+}
+
+.canvas-spreadsheet-action {
+  border: 1px solid rgba(15, 23, 42, 0.15);
+  background: rgba(255, 255, 255, 0.9);
+  color: #1e293b;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease;
+}
+
+.canvas-spreadsheet-action:hover {
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.25);
+}
+
+.embedded-spreadsheet-surface {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.qs-block-shell {
+  width: 100%;
+  display: block;
+  transition: opacity 180ms ease, filter 180ms ease;
+}
+
+.qs-block-shell.is-unfocused {
+  /* Quiet de-emphasis keeps a document feel without "card" framing. */
+  opacity: 0.92;
+}
+
+.qs-block-shell.is-focused {
+  opacity: 1;
+}
+
+.qs-block-shell.traceability-highlight .canvas-block-content {
+  background: rgba(59, 130, 246, 0.06);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.28);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qs-block-shell {
+    transition: none;
+  }
+}
+
+.canvas-block {
+  width: 100%;
+  position: relative;
+  overflow: visible;
+  padding: 0;
+  --canvas-block-chrome-gap: 40px;
+}
+
+/* Hover stays discoverable; focus relies on surrounding quietness instead. */
+.canvas-block:hover .canvas-block-content {
+  background: rgba(15, 23, 42, 0.02);
+}
+
+.qs-block-shell.is-focused .canvas-block-content {
+  background: rgba(15, 23, 42, 0.035);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.08);
+}
+
+.qs-block-shell[data-block-type="spreadsheet"].is-focused:not(.traceability-highlight) .canvas-block-content {
+  box-shadow: none;
+}
+
+.canvas-block-placeholder {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.canvas-block-placeholder-label {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #6b7280;
+}
+
+.canvas-block-placeholder-body {
+  color: #1f2937;
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+
+.canvas-editor-toolbar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.canvas-toolbar-btn {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: #1d4ed8;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.canvas-toolbar-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.canvas-section-list.has-focus .canvas-section-title-input {
+  font-weight: 600;
+  color: #1e3a8a;
+  transition: color 150ms ease;
+}

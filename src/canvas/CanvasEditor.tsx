@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Document } from '../stores/editorStore';
 import { useDataStoreStore } from '../stores/dataStoreStore';
 import { SourceColumnType, useSourceRegistryStore } from '../stores/sourceRegistryStore';
@@ -55,6 +56,7 @@ import {
   registerTextContent,
   type SpreadsheetTableModel,
 } from '../Services/presentationContentRegistry';
+import { useLogicViewSurfaceController } from '../components/Traceability/TraceabilitySurfaceController';
 import type {
   BaseBlock,
   BlockType,
@@ -90,6 +92,7 @@ import { pickSentenceByAnchor, hashSentence } from '../utils/sentenceUtils';
 import { TextActionHandler, TextPreviewPayload } from '../ai/previewTypes';
 import TextStructureNormalizationModal from '../components/Editor/TextStructureNormalizationModal';
 import { AssertionBindingPanel, type AssertionBindingPayload } from '../components/Assertions/AssertionBindingPanel';
+import { ReviewerSummaryPanel } from '../components/Review/ReviewerSummaryPanel';
 import {
   collectAssertionSources,
   type MetricOption,
@@ -103,6 +106,7 @@ import { evaluateAssertions, previewDirectionalInterpretation } from '../Service
 import {
   getAssertionEvaluationResult,
   setAssertionEvaluationResults,
+  buildAssertionEvaluationKey,
   buildAssertionScopeKey,
 } from '../Services/assertionEvaluationRegistry';
 import {
@@ -212,6 +216,21 @@ const removeFillerWords = (value: string) => {
   const fillers = ['very', 'really', 'just', 'basically', 'actually', 'quite', 'literally'];
   const pattern = new RegExp(`\\b(${fillers.join('|')})\\b`, 'gi');
   return value.replace(pattern, '').replace(/\s{2,}/g, ' ').trim();
+};
+
+const normalizeAssertionSentence = (value: string) => value.replace(/\s+/g, ' ').trim();
+
+const countOccurrences = (haystack: string, needle: string) => {
+  if (!needle) return 0;
+  let count = 0;
+  let index = 0;
+  while (true) {
+    const nextIndex = haystack.indexOf(needle, index);
+    if (nextIndex === -1) break;
+    count += 1;
+    index = nextIndex + needle.length;
+  }
+  return count;
 };
 
 const ensureChange = (original: string, transformed: string) => {
@@ -449,6 +468,11 @@ interface CanvasEditorProps {
   initialTemplateDocumentId?: string | null;
   onInitialTemplateApplied?: () => void;
   isDataDropMode?: boolean;
+  onAssertionPanelOpenChange?: (open: boolean) => void;
+  reviewOverlayMode?: 'none' | 'assertion' | 'presentation' | 'review';
+  onReviewSummaryClose?: () => void;
+  lockRequestToken?: number;
+  onLockEligibilityChange?: (payload: { eligible: boolean; blockingReasons: string[] }) => void;
 }
 
 const createDefaultSections = (): CanvasSection[] => createTemplateSections('blank');
@@ -1239,6 +1263,11 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   initialTemplateDocumentId = null,
   onInitialTemplateApplied,
   isDataDropMode = false,
+  onAssertionPanelOpenChange,
+  reviewOverlayMode = 'assertion',
+  onReviewSummaryClose,
+  lockRequestToken,
+  onLockEligibilityChange,
 }) => {
   void canvasDocument;
   void projectId;
@@ -1249,6 +1278,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const subscribeToData = useDataStoreStore((s) => s.subscribeToData);
   const getSource = useSourceRegistryStore((s) => s.getSource);
   const variantMode = audienceVariant ?? DEFAULT_AUDIENCE_VARIANT;
+  const { closeLogicView, activeModel } = useLogicViewSurfaceController();
 
   const [history, dispatch] = useReducer(
     canvasReducer,
@@ -1453,6 +1483,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const [lastInteractionTs, setLastInteractionTs] = useState<number>(0);
   const lastInteractionRef = useRef<number>(0);
   const scrollIdleTimeoutRef = useRef<number | null>(null);
+  const [overlayLaneNode, setOverlayLaneNode] = useState<HTMLElement | null>(null);
 
   const table = useDataStoreStore((s) =>
     activeTableId ? s.getTable(activeTableId) : null,
@@ -1478,6 +1509,31 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     return map;
   }, [canvasState.sections]);
   const assertions = useAssertionStore((state) => state.assertions);
+  const evaluationResults = useAssertionStore((state) => state.evaluationResults);
+  const lockBlockingReasons = useMemo(() => {
+    const reasons: string[] = [];
+    const hasContradicted = assertions.some((assertion) => {
+      const evaluation = evaluationResults.get(
+        buildAssertionEvaluationKey(assertion.id, buildAssertionScopeKey(assertion)),
+      );
+      if (evaluation?.status === 'contradicted') return true;
+      if (!evaluation && assertion.status === 'CONTRADICTED') return true;
+      return false;
+    });
+    const hasUnbound = assertions.some((assertion) => assertion.status === 'UNBOUND');
+    const hasOverrideMissing = assertions.some(
+      (assertion) => assertion.override && !assertion.override.justification?.trim(),
+    );
+    const hasStaleDerived = Array.from(derivedTablesById.values()).some(
+      (table) => table.isStale,
+    );
+    if (hasContradicted) reasons.push('Contradicted assertions');
+    if (hasUnbound) reasons.push('Unbound assertions');
+    if (hasStaleDerived) reasons.push('Stale derived tables');
+    if (hasOverrideMissing) reasons.push('Overrides missing justification');
+    return reasons;
+  }, [assertions, evaluationResults, derivedTablesById]);
+  const lockEligibility = lockBlockingReasons.length === 0;
   const addAssertion = useAssertionStore((state) => state.addAssertion);
   const removeAssertion = useAssertionStore((state) => state.removeAssertion);
   const updateAssertion = useAssertionStore((state) => state.updateAssertion);
@@ -1490,6 +1546,87 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         : null,
     [activeAssertionId, assertions],
   );
+
+  const runAssertionEvaluations = useCallback(() => {
+    if (!assertions.length) {
+      setAssertionEvaluationResults([]);
+      setEvaluationResults([]);
+      recomputeContradictions();
+      return;
+    }
+    const results = evaluateAssertions({
+      assertions,
+      metrics: assertionSources.metrics,
+      measures: assertionSources.measures,
+      timeRanges: assertionSources.timeRanges,
+      segments: assertionSources.segments,
+      getTable,
+      getDerivedTable: (blockId: string) => derivedTablesById.get(blockId) ?? null,
+    });
+    setAssertionEvaluationResults(results);
+    setEvaluationResults(results);
+    recomputeContradictions();
+  }, [
+    assertions,
+    assertionSources.metrics,
+    assertionSources.measures,
+    assertionSources.segments,
+    assertionSources.timeRanges,
+    derivedTablesById,
+    getTable,
+    recomputeContradictions,
+    setEvaluationResults,
+  ]);
+
+  const hasPendingRegeneration = useMemo(() => {
+    for (const table of derivedTablesById.values()) {
+      if (table.isStale) return true;
+    }
+    return false;
+  }, [derivedTablesById]);
+
+  const hasIntegrityBlockers = useMemo(
+    () =>
+      assertions.some((assertion) => {
+        if (assertion.status === 'UNBOUND') return true;
+        if (assertion.sentenceStatus === 'needs_review') return true;
+        const evaluation = evaluationResults.get(
+          buildAssertionEvaluationKey(assertion.id, buildAssertionScopeKey(assertion)),
+        );
+        if (evaluation?.status === 'contradicted') return true;
+        if (evaluation?.status === 'insufficient_data') return true;
+        if (!evaluation && assertion.status === 'CONTRADICTED') return true;
+        return false;
+      }),
+    [assertions, evaluationResults],
+  );
+
+  useEffect(() => {
+    onLockEligibilityChange?.({
+      eligible: lockEligibility,
+      blockingReasons: lockBlockingReasons,
+    });
+  }, [lockEligibility, lockBlockingReasons, onLockEligibilityChange]);
+
+  const insightEligibility = !hasPendingRegeneration && !hasIntegrityBlockers;
+  const insightSuppressedSections = useMemo(() => {
+    if (insightEligibility) return canvasState.sections;
+    return canvasState.sections.map((section) => ({
+      ...section,
+      blocks: section.blocks.filter((block) => block.type !== 'insight'),
+    }));
+  }, [canvasState.sections, insightEligibility]);
+
+  useEffect(() => {
+    if (!insightEligibility && activeModel?.kind === 'insight') {
+      closeLogicView();
+    }
+  }, [activeModel, closeLogicView, insightEligibility]);
+
+
+  useEffect(() => {
+    onAssertionPanelOpenChange?.(Boolean(assertionDraft || activeAssertion));
+  }, [activeAssertion, assertionDraft, onAssertionPanelOpenChange]);
   const activeAssertionEvaluation = activeAssertion
     ? getAssertionEvaluationResult(activeAssertion.id, buildAssertionScopeKey(activeAssertion))
     : null;
@@ -1629,12 +1766,15 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   }, [canvasState, hydrateTextRegistry, spreadsheetDataVersion]);
 
   useEffect(() => {
-    const nextMap = buildPresentationMap(canvasState);
+    const nextMap = buildPresentationMap({
+      ...canvasState,
+      sections: insightSuppressedSections,
+    });
     presentationMapRef.current = nextMap;
     const source: PresentationPreviewSource = {
       map: nextMap,
-      sectionCount: canvasState.sections.length,
-      blockCount: canvasState.sections.reduce(
+      sectionCount: insightSuppressedSections.length,
+      blockCount: insightSuppressedSections.reduce(
         (acc, section) => acc + section.blocks.length,
         0,
       ),
@@ -1666,7 +1806,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         );
       });
     }
-  }, [canvasState, canvasDocument?.id, onPresentationMapChange]);
+  }, [canvasDocument?.id, canvasState, insightSuppressedSections, onPresentationMapChange]);
 
   // Focus manager (runtime-only UI state):
   // - Interaction sets focus immediately; lastInteractionTs tracks precedence.
@@ -1764,6 +1904,75 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       return null;
     },
     [canvasState.sections],
+  );
+
+  const removeAssertionAndCleanup = useCallback(
+    (assertionId: string, reason?: string) => {
+      const target = assertions.find((item) => item.id === assertionId);
+      if (!target) return;
+      removeAssertion(assertionId);
+      const location = findCanvasSectionForBlock(target.textBlockId);
+      if (location) {
+        dispatch({
+          type: 'REMOVE_BLOCK_ASSERTION',
+          sectionId: location.sectionId,
+          blockId: target.textBlockId,
+          assertionId,
+        });
+      }
+      if (activeAssertionId === assertionId) {
+        setAssertionDraft(null);
+        setActiveAssertionId(null);
+        setIsAssertionEditing(false);
+      }
+      runAssertionEvaluations();
+      console.info('[Audit] Assertion removed', {
+        assertionId,
+        textBlockId: target.textBlockId,
+        statement: target.statement,
+        reason: reason ?? 'removed',
+        removedAt: new Date().toISOString(),
+      });
+    },
+    [
+      activeAssertionId,
+      assertions,
+      dispatch,
+      findCanvasSectionForBlock,
+      removeAssertion,
+      runAssertionEvaluations,
+    ],
+  );
+
+  const enforceAssertionSentenceIntegrity = useCallback(
+    (blockId: string, nextContent: string) => {
+      const blockAssertions = assertions.filter((item) => item.textBlockId === blockId);
+      if (!blockAssertions.length) return;
+      const plainText = normalizeAssertionSentence(convertHtmlToPlainText(nextContent ?? ''));
+      if (!plainText) {
+        blockAssertions.forEach((assertion) => {
+          removeAssertionAndCleanup(assertion.id, 'sentence_removed');
+        });
+        return;
+      }
+      blockAssertions.forEach((assertion) => {
+        const anchorText = normalizeAssertionSentence(
+          assertion.sentenceAnchor?.text ?? assertion.statement ?? '',
+        );
+        if (!anchorText) {
+          removeAssertionAndCleanup(assertion.id, 'sentence_missing');
+          return;
+        }
+        const occurrences = countOccurrences(plainText, anchorText);
+        if (occurrences !== 1) {
+          removeAssertionAndCleanup(
+            assertion.id,
+            occurrences === 0 ? 'sentence_removed' : 'sentence_ambiguous',
+          );
+        }
+      });
+    },
+    [assertions, removeAssertionAndCleanup],
   );
 
   const refreshActiveSourceMeta = useCallback(
@@ -2095,18 +2304,19 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       if (!block || block.type !== 'text') return;
       const textBlock = block as TextBlock;
       if (textBlock.content === content) return;
-        dispatch({
-          type: 'UPDATE_BLOCK',
-          sectionId: location.sectionId,
-          blockId,
-          block: {
-            ...textBlock,
-            content,
-          },
-        });
-      },
-      [canvasState.sections, dispatch, findCanvasSectionForBlock],
-    );
+      dispatch({
+        type: 'UPDATE_BLOCK',
+        sectionId: location.sectionId,
+        blockId,
+        block: {
+          ...textBlock,
+          content,
+        },
+      });
+      enforceAssertionSentenceIntegrity(blockId, content);
+    },
+    [canvasState.sections, dispatch, findCanvasSectionForBlock, enforceAssertionSentenceIntegrity],
+  );
 
   const handleRequestNormalizeStructure = useCallback(
     (blockId: string) => {
@@ -2153,8 +2363,9 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             normalizationReceipts: [...(textBlock.normalizationReceipts ?? []), receipt],
           },
       });
+      enforceAssertionSentenceIntegrity(blockId, normalizedResult.html);
     },
-    [canvasState.sections, dispatch, findCanvasSectionForBlock],
+    [canvasState.sections, dispatch, findCanvasSectionForBlock, enforceAssertionSentenceIntegrity],
   );
 
 const showAssertionError = useCallback((message: string, payload?: AssertionSelectionPayload) => {
@@ -2277,37 +2488,6 @@ const resolveAssertionPayload = (
     },
     [showAssertionError, textContext],
   );
-
-  const runAssertionEvaluations = useCallback(() => {
-    if (!assertions.length) {
-      setAssertionEvaluationResults([]);
-      setEvaluationResults([]);
-      recomputeContradictions();
-      return;
-    }
-    const results = evaluateAssertions({
-      assertions,
-      metrics: assertionSources.metrics,
-      measures: assertionSources.measures,
-      timeRanges: assertionSources.timeRanges,
-      segments: assertionSources.segments,
-      getTable,
-      getDerivedTable: (blockId: string) => derivedTablesById.get(blockId) ?? null,
-    });
-    setAssertionEvaluationResults(results);
-    setEvaluationResults(results);
-    recomputeContradictions();
-  }, [
-    assertions,
-    assertionSources.metrics,
-    assertionSources.measures,
-    assertionSources.segments,
-    assertionSources.timeRanges,
-    derivedTablesById,
-    getTable,
-    recomputeContradictions,
-    setEvaluationResults,
-  ]);
 
   const handleAssertionPanelCancel = useCallback(() => {
     setAssertionDraft(null);
@@ -2572,18 +2752,20 @@ const resolveAssertionPayload = (
       const blockTarget =
         document.querySelector<HTMLElement>(`.qs-block-shell[data-block-id="${blockId}"]`) ??
         document.querySelector<HTMLElement>(`.canvas-block[data-block-id="${blockId}"]`);
+      if (!blockTarget) return;
       const sentenceTarget =
-        nodeId && blockTarget
-          ? blockTarget.querySelector<HTMLElement>(
-              `.paragraph-has-assertion[data-node-id="${nodeId}"]`,
-            )
-          : null;
-      const highlightTarget = sentenceTarget ?? blockTarget;
-      if (!highlightTarget) return;
-      highlightTarget.classList.add('assertion-sentence-highlight');
+        (nodeId
+          ? blockTarget.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`)
+          : null) ??
+        blockTarget.querySelector<HTMLElement>('.paragraph-has-assertion') ??
+        blockTarget.querySelector<HTMLElement>('p[data-node-id]') ??
+        null;
+      if (!sentenceTarget) return;
+      sentenceTarget.classList.add('assertion-sentence-highlight');
+      sentenceTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
       window.setTimeout(() => {
-        highlightTarget.classList.remove('assertion-sentence-highlight');
-      }, 1400);
+        sentenceTarget.classList.remove('assertion-sentence-highlight');
+      }, 900);
     },
     [],
   );
@@ -2653,39 +2835,9 @@ const resolveAssertionPayload = (
 
   const handleAssertionRemove = useCallback(
     (assertionId: string) => {
-      const target = assertions.find((item) => item.id === assertionId);
-      if (!target) return;
-      removeAssertion(assertionId);
-      const location = findCanvasSectionForBlock(target.textBlockId);
-      if (location) {
-        dispatch({
-          type: 'REMOVE_BLOCK_ASSERTION',
-          sectionId: location.sectionId,
-          blockId: target.textBlockId,
-          assertionId,
-        });
-      }
-      if (activeAssertionId === assertionId) {
-        setAssertionDraft(null);
-        setActiveAssertionId(null);
-        setIsAssertionEditing(false);
-      }
-      runAssertionEvaluations();
-      console.info('[Audit] Assertion removed', {
-        assertionId,
-        textBlockId: target.textBlockId,
-        statement: target.statement,
-        removedAt: new Date().toISOString(),
-      });
+      removeAssertionAndCleanup(assertionId, 'manual_remove');
     },
-    [
-      activeAssertionId,
-      assertions,
-      dispatch,
-      findCanvasSectionForBlock,
-      removeAssertion,
-      runAssertionEvaluations,
-    ],
+    [removeAssertionAndCleanup],
   );
 
   const handleAssertionPanelConfirm = useCallback(
@@ -3106,6 +3258,20 @@ const resolveAssertionPayload = (
   }, [handleAssertionRemove]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleLogicViewOpen = () => {
+      if (!activeAssertionId && !assertionDraft) return;
+      setAssertionDraft(null);
+      setActiveAssertionId(null);
+      setIsAssertionEditing(false);
+    };
+    window.addEventListener('logic-view-open', handleLogicViewOpen as EventListener);
+    return () => {
+      window.removeEventListener('logic-view-open', handleLogicViewOpen as EventListener);
+    };
+  }, [activeAssertionId, assertionDraft]);
+
+  useEffect(() => {
     runAssertionEvaluations();
   }, [dataStoreUpdatedAt, runAssertionEvaluations]);
 
@@ -3212,6 +3378,7 @@ const resolveAssertionPayload = (
 
   const createEmptyBlock = useCallback(
     (type: BlockType, namePrefix = 'Canvas') => {
+      if (type === 'insight' && !insightEligibility) return null;
       const blockId = generateBlockId();
       switch (type) {
         case 'text':
@@ -3290,10 +3457,14 @@ const resolveAssertionPayload = (
           return null;
       }
     },
-    [createTableData, generateBlockId, hasDataStore],
+    [createTableData, generateBlockId, hasDataStore, insightEligibility],
   );
 
   const handleBlockTypeSelect = (sectionId: string, type: BlockType) => {
+    if (type === 'insight' && !insightEligibility) {
+      setActiveAddMenuLocation(null);
+      return;
+    }
     const insertIndex =
       activeAddMenuLocation?.sectionId === sectionId
         ? activeAddMenuLocation?.index
@@ -3787,6 +3958,12 @@ const resolveAssertionPayload = (
   );
 
   const handleDeleteBlock = (sectionId: string, blockId: string) => {
+    const blockAssertions = assertions.filter((item) => item.textBlockId === blockId);
+    if (blockAssertions.length) {
+      blockAssertions.forEach((assertion) => {
+        removeAssertionAndCleanup(assertion.id, 'block_deleted');
+      });
+    }
     dispatch({ type: 'DELETE_BLOCK', sectionId, blockId });
   };
 
@@ -3923,6 +4100,63 @@ const resolveAssertionPayload = (
     };
   }, [activeContextOwner, selectionBounds, table, headerRowEnabled]);
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const lane = document.getElementById('review-overlay-lane');
+    setOverlayLaneNode(lane);
+  }, []);
+
+  const shouldRenderAssertionPanel =
+    reviewOverlayMode === 'assertion' && Boolean(assertionDraft || activeAssertion);
+  const assertionPanelContent = shouldRenderAssertionPanel ? (
+      <AssertionBindingPanel
+        open
+        metrics={assertionSources.metrics}
+        measures={assertionSources.measures}
+        timeRanges={assertionSources.timeRanges}
+        segments={assertionSources.segments}
+        assertionDraft={assertionDraft}
+        boundAssertion={activeAssertion}
+        evaluation={activeAssertionEvaluation}
+        onPreviewDirectional={previewDirectionalAssertion}
+        onPreviewEvaluation={previewAssertionEvaluation}
+        readOnly={Boolean(activeAssertion && !isAssertionEditing)}
+        onRequestEdit={() => setIsAssertionEditing(true)}
+        onUpdateDraft={handleAssertionDraftUpdate}
+        onCancel={handleAssertionPanelCancel}
+        onConfirm={handleAssertionPanelConfirm}
+        sentenceRebindWarning={
+          activeSentenceWarning
+            ? {
+                message: 'Sentence changed since binding. Click to locate and re-bind.',
+                onLocate: () =>
+                  highlightAssertionSentence(
+                    activeSentenceWarning.blockId,
+                    activeSentenceWarning.nodeId,
+                  ),
+              }
+            : undefined
+        }
+      />
+    ) : null;
+  const assertionPanelNode =
+    assertionPanelContent && overlayLaneNode
+      ? createPortal(assertionPanelContent, overlayLaneNode)
+      : assertionPanelContent;
+  const shouldRenderReviewerSummary = reviewOverlayMode === 'review';
+  const reviewerSummaryPanelContent = shouldRenderReviewerSummary ? (
+    <ReviewerSummaryPanel
+      open
+      onClose={onReviewSummaryClose ?? (() => {})}
+      sections={canvasState.sections}
+      lockRequestToken={lockRequestToken}
+    />
+  ) : null;
+  const reviewerSummaryPanelNode =
+    reviewerSummaryPanelContent && overlayLaneNode
+      ? createPortal(reviewerSummaryPanelContent, overlayLaneNode)
+      : reviewerSummaryPanelContent;
+
   return (
       <div
         ref={canvasScrollRef}
@@ -3996,6 +4230,7 @@ const resolveAssertionPayload = (
             onDerivedTableSourceNavigate={handleDerivedTableSourceNavigate}
             variantMode={variantMode}
             onRequestAddSection={handleAddSection}
+            insightEligibility={insightEligibility}
           />
           {normalizationRequest ? (
             <TextStructureNormalizationModal
@@ -4034,37 +4269,8 @@ const resolveAssertionPayload = (
               onConfirm={handleCompoundInsertConfirm}
             />
           ) : null}
-          {assertionDraft || activeAssertion ? (
-            <AssertionBindingPanel
-              open
-              metrics={assertionSources.metrics}
-              measures={assertionSources.measures}
-              timeRanges={assertionSources.timeRanges}
-              segments={assertionSources.segments}
-              assertionDraft={assertionDraft}
-              boundAssertion={activeAssertion}
-              evaluation={activeAssertionEvaluation}
-              onPreviewDirectional={previewDirectionalAssertion}
-              onPreviewEvaluation={previewAssertionEvaluation}
-              readOnly={Boolean(activeAssertion && !isAssertionEditing)}
-              onRequestEdit={() => setIsAssertionEditing(true)}
-              onUpdateDraft={handleAssertionDraftUpdate}
-              onCancel={handleAssertionPanelCancel}
-              onConfirm={handleAssertionPanelConfirm}
-              sentenceRebindWarning={
-                activeSentenceWarning
-                  ? {
-                      message: 'Sentence changed since binding. Click to locate and re-bind.',
-                      onLocate: () =>
-                        highlightAssertionSentence(
-                          activeSentenceWarning.blockId,
-                          activeSentenceWarning.nodeId,
-                        ),
-                    }
-                  : undefined
-              }
-            />
-          ) : null}
+          {assertionPanelNode}
+          {reviewerSummaryPanelNode}
         </div>
       )}
 

@@ -19,9 +19,22 @@ import type {
 import type { AssertionDraft } from '../../canvas/textContext';
 import type { AssertionEvaluationResult } from '../../Services/assertionEvaluationRegistry';
 import { getCrossBlockContradictionsForAssertion } from '../../Services/integrityResultsRegistry';
+import { getDerivedTableBlock } from '../../canvas/derivedTableRegistry';
 import { useAssertionStore } from '../../stores/assertionStore';
+import { formatBlockReferenceLabel } from '../../utils/blockDisplay';
 import { splitSentences, normalizeSentenceSlice } from '../../utils/sentenceUtils';
+import { useLogicViewSurfaceController } from '../Traceability/TraceabilitySurfaceController';
 import './AssertionBindingPanel.css';
+
+const resolveBlockTitleFromDom = (blockId?: string | null) => {
+  if (!blockId || typeof document === 'undefined') return null;
+  const node = document.querySelector<HTMLElement>(
+    `.qs-block-shell[data-block-id="${blockId}"]`,
+  );
+  const input = node?.querySelector<HTMLInputElement>('.canvas-block-title-input');
+  const title = input?.value?.trim() ?? '';
+  return title || null;
+};
 
 export type AssertionBindingPayload = {
   type: AssertionType;
@@ -702,6 +715,7 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
   const narrativeResolutionRef = useRef<{ polarity: string; type: AssertionType | '' } | null>(null);
   const narrativeRef = useRef<HTMLDivElement | null>(null);
   const upsertEvaluationResults = useAssertionStore((state) => state.upsertEvaluationResults);
+  const { openLogicView, closeLogicView, activeModel } = useLogicViewSurfaceController();
   const draftText = assertionDraft?.selectedText ?? '';
   const boundText = boundAssertion?.statement ?? '';
   const hasBoundAssertion = Boolean(boundAssertion);
@@ -1653,15 +1667,61 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
 
   if (!open) return null;
 
+  const sourceBlockLabel = useMemo(() => {
+    const measureSource = selectedMeasure
+      ? {
+          blockId: selectedMeasure.sourceBlockId,
+          type: selectedMeasure.sourceKind,
+          title: selectedMeasure.sourceLabel,
+        }
+      : null;
+    const metricSource = selectedMetric
+      ? {
+          blockId: selectedMetric.sourceBlockId,
+          type: selectedMetric.sourceKind,
+          title:
+            selectedMetric.sourceKind === 'derived_table'
+              ? getDerivedTableBlock(selectedMetric.sourceBlockId)?.title?.trim() ??
+                null
+              : null,
+        }
+      : null;
+    const assertionSource = boundAssertion?.textBlockId
+      ? {
+          blockId: boundAssertion.textBlockId,
+          type: 'text',
+          title: null,
+        }
+      : null;
+    const source = measureSource ?? metricSource ?? assertionSource;
+    if (!source) return 'Not available';
+    const derivedTitle =
+      source.type === 'derived_table' && source.blockId
+        ? getDerivedTableBlock(source.blockId)?.title?.trim()
+        : null;
+    const title =
+      source.title?.trim() ||
+      derivedTitle ||
+      resolveBlockTitleFromDom(source.blockId);
+    return formatBlockReferenceLabel({
+      title,
+      type: source.type,
+      blockId: source.blockId,
+    });
+  }, [
+    boundAssertion?.textBlockId,
+    selectedMeasure?.sourceBlockId,
+    selectedMeasure?.sourceKind,
+    selectedMeasure?.sourceLabel,
+    selectedMetric?.sourceBlockId,
+    selectedMetric?.sourceKind,
+  ]);
+
   const sourceDetails = useMemo(
     () => [
       {
         label: 'Source block',
-        value:
-          selectedMeasure?.sourceBlockId ??
-          selectedMetric?.sourceBlockId ??
-          boundAssertion?.textBlockId ??
-          'Not available',
+        value: sourceBlockLabel,
       },
       {
         label: isDirectional ? 'Measure' : 'Metric',
@@ -1685,6 +1745,7 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
       selectedMetric,
       selectedSegment,
       selectedTimeRange,
+      sourceBlockLabel,
     ],
   );
 
@@ -1812,10 +1873,9 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
 
   const logicSourceText = useMemo(() => {
     const sourceBlock =
-      selectedMeasure?.sourceBlockId ??
-      selectedMetric?.sourceBlockId ??
-      boundAssertion?.textBlockId ??
-      'Unknown block';
+      sourceBlockLabel && sourceBlockLabel !== 'Not available'
+        ? sourceBlockLabel
+        : 'Unknown block';
     const metricLabel = isDirectional
       ? selectedMeasure?.label ?? boundAssertion?.metricLabel ?? 'Measure'
       : selectedMetric?.columnName ?? boundAssertion?.metricLabel ?? 'Metric column';
@@ -1836,6 +1896,7 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
     selectedMetric,
     selectedSegment,
     selectedTimeRange,
+    sourceBlockLabel,
   ]);
 
   const crossBlockContradictions = useMemo(
@@ -2590,7 +2651,28 @@ export const AssertionBindingPanel: React.FC<AssertionBindingPanelProps> = ({
         ) : null}
 
         <section className="assertion-binding-panel__section">
-          <label className="assertion-binding-panel__label">Logic preview</label>
+          <div className="assertion-binding-panel__section-heading">
+            <label className="assertion-binding-panel__label">Logic preview</label>
+            {hasBoundAssertion ? (
+              <button
+                type="button"
+                className="assertion-binding-panel__logic-inspect"
+                onClick={() => {
+                  if (!boundAssertion) return;
+                  if (
+                    activeModel?.kind === 'assertion' &&
+                    activeModel.assertionId === boundAssertion.id
+                  ) {
+                    closeLogicView();
+                    return;
+                  }
+                  openLogicView({ kind: 'assertion', assertionId: boundAssertion.id });
+                }}
+              >
+                Inspect logic
+              </button>
+            ) : null}
+          </div>
           <div className="assertion-binding-panel__preview">
             <p className="assertion-binding-panel__logic-headline">
               {logicPreviewText}

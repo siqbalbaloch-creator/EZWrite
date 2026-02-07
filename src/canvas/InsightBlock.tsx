@@ -1,13 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, Trash2, Search } from 'lucide-react';
-import { ContextActionItem } from '../components/ContextActionPalette';
-import { useContextActionPaletteController } from '../components/ContextActionPaletteController';
-import { useTraceabilitySurfaceController } from '../components/Traceability/TraceabilitySurfaceController';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useLogicViewSurfaceController } from '../components/Traceability/TraceabilitySurfaceController';
 import type { TraceabilityHandle } from './blockTypes';
 import type { AudienceVariant } from './audienceVariants';
 import { useIsDocumentLocked } from '../lockState';
 
 export type InsightSourceOption = { id: string; label: string };
+const INSIGHT_ACTION_EVENT = 'insight-block-action';
 
 export type InsightDisplay = {
   mode: 'placeholder' | 'loading' | 'content';
@@ -17,6 +15,7 @@ export type InsightDisplay = {
 };
 
 interface InsightBlockViewProps {
+  blockId: string;
   traceabilityHandle?: TraceabilityHandle | null;
   selectedValue: string;
   derivedOptions: InsightSourceOption[];
@@ -26,10 +25,10 @@ interface InsightBlockViewProps {
   isRegenerating: boolean;
   onSourceChange: (value: string) => void;
   onRegenerate: () => void;
-  onRequestDelete?: () => void;
 }
 
 export const InsightBlockView: React.FC<InsightBlockViewProps> = ({
+  blockId,
   traceabilityHandle,
   selectedValue,
   derivedOptions,
@@ -39,13 +38,9 @@ export const InsightBlockView: React.FC<InsightBlockViewProps> = ({
   isRegenerating,
   onSourceChange,
   onRegenerate,
-  onRequestDelete,
 }) => {
-  const { showContextActionPalette, hideContextActionPalette } =
-    useContextActionPaletteController();
-  const { openTraceability } = useTraceabilitySurfaceController();
+  const { openLogicView, closeLogicView, activeModel } = useLogicViewSurfaceController();
   const blockRef = useRef<HTMLDivElement | null>(null);
-  const [isHovered, setIsHovered] = useState(false);
   const [variantMode, setVariantMode] = useState<AudienceVariant>('detailed');
   const insightTitle = useMemo(
     () => display.title?.trim() || 'Insight',
@@ -54,101 +49,61 @@ export const InsightBlockView: React.FC<InsightBlockViewProps> = ({
 
   const isLocked = useIsDocumentLocked();
 
-  const coreActions = useMemo<ContextActionItem[]>(
-    () => {
-      const actions: ContextActionItem[] = [
-        {
-          id: 'insight-core-regenerate',
-          label: 'Regenerate',
-          icon: <RefreshCw size={16} />,
-          onClick: () => {
-            hideContextActionPalette();
-            if (!isLocked) {
-              onRegenerate();
-            }
-          },
-          disabled: !canRegenerate || isRegenerating || isLocked,
-        },
-      ];
-      if (traceabilityHandle) {
-        actions.push({
-          id: 'insight-core-traceability',
-          label: 'Show my work',
-          icon: <Search size={16} />,
-          onClick: () => openTraceability({
-            title: insightTitle,
-            handle: traceabilityHandle,
-          }),
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const isSameHandle = (
+      left?: TraceabilityHandle | null,
+      right?: TraceabilityHandle | null,
+    ) => {
+      if (!left || !right) return false;
+      if (left.metricName !== right.metricName) return false;
+      if (left.aggregation !== right.aggregation) return false;
+      if (left.timeWindow !== right.timeWindow) return false;
+      if (left.sourceBlockIds.length !== right.sourceBlockIds.length) return false;
+      for (let i = 0; i < left.sourceBlockIds.length; i += 1) {
+        if (left.sourceBlockIds[i] !== right.sourceBlockIds[i]) return false;
+      }
+      return true;
+    };
+    const handleInsightAction = (event: Event) => {
+      const detail = (event as CustomEvent<{ blockId?: string; action?: string }>).detail;
+      if (!detail?.blockId || detail.blockId !== blockId) return;
+      if (detail.action === 'regenerate') {
+        if (!canRegenerate || isRegenerating || isLocked) return;
+        onRegenerate();
+      }
+      if (detail.action === 'traceability') {
+        if (!traceabilityHandle) return;
+        if (
+          activeModel?.kind === 'insight' &&
+          activeModel.title === insightTitle &&
+          isSameHandle(activeModel.handle, traceabilityHandle)
+        ) {
+          closeLogicView();
+          return;
+        }
+        openLogicView({
+          kind: 'insight',
+          title: insightTitle,
+          handle: traceabilityHandle,
         });
       }
-      actions.push({
-        id: 'insight-core-delete',
-        label: 'Delete block',
-        icon: <Trash2 size={16} />,
-        onClick: () => onRequestDelete?.(),
-        disabled: !onRequestDelete,
-      });
-      return actions;
-    },
-    [
-      canRegenerate,
-      hideContextActionPalette,
-      isRegenerating,
-      openTraceability,
-      onRegenerate,
-      onRequestDelete,
-      traceabilityHandle,
-      insightTitle,
-      isLocked,
-    ],
-  );
-
-  const showPalette = useCallback(() => {
-    const node = blockRef.current;
-    if (!node || isRegenerating) return;
-    const rect = node.getBoundingClientRect();
-    showContextActionPalette({
-      source: 'text',
-      rect: {
-        left: rect.left,
-        right: rect.right,
-        top: rect.top,
-        bottom: rect.bottom,
-      },
-      coreActions,
-      portalRoot: blockRef.current,
-      renderInBlock: true,
-    });
-  }, [coreActions, isRegenerating, showContextActionPalette]);
-
-  useEffect(() => {
-    if (isRegenerating) {
-      hideContextActionPalette();
-      return;
-    }
-    if (isHovered) {
-      showPalette();
-    }
-  }, [hideContextActionPalette, isHovered, isRegenerating, showPalette]);
-
-  const handlePointerEnter = useCallback(() => {
-    setIsHovered(true);
-    if (!isRegenerating) {
-      showPalette();
-    }
-  }, [isRegenerating, showPalette]);
-
-  const handlePointerLeave = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>) => {
-      const container = blockRef.current;
-      const target = event.relatedTarget;
-      if (!container || !(target instanceof Node)) return;
-      if (container.contains(target)) return;
-      setIsHovered(false);
-      hideContextActionPalette();
-    },
-    [hideContextActionPalette],
-  );
+    };
+    window.addEventListener(INSIGHT_ACTION_EVENT, handleInsightAction as EventListener);
+    return () => {
+      window.removeEventListener(INSIGHT_ACTION_EVENT, handleInsightAction as EventListener);
+    };
+  }, [
+    activeModel,
+    canRegenerate,
+    closeLogicView,
+    insightTitle,
+    isLocked,
+    isRegenerating,
+    onRegenerate,
+    openLogicView,
+    traceabilityHandle,
+  ]);
 
   useEffect(() => {
     const node = blockRef.current?.closest('.canvas-editor-shell') as HTMLElement | null;
@@ -231,8 +186,6 @@ export const InsightBlockView: React.FC<InsightBlockViewProps> = ({
     <div
       ref={blockRef}
       className="insight-block"
-      onPointerEnter={handlePointerEnter}
-      onPointerLeave={handlePointerLeave}
     >
       <div className="insight-block-header">
         <div className="insight-block-source">
